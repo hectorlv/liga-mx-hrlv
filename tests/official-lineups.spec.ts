@@ -1,13 +1,12 @@
 import { expect, test, type Page } from 'playwright/test';
 import type { AdminWriteRequest, Match, Player } from '../src/types';
+import type { OfficialLineupsResult } from '../src/utils/officialLineups';
 
 test.use({ serviceWorkers: 'block' });
 
 const id = 615;
 const officialId = 159740;
 const matchPath = `/matches/${id}`;
-const reportUrl =
-  'https://ligamx.net/cancha/informeArbitral/159740/eyJpZENsdWJsb2NhbCI6IjE0IiwiaWRDbHVidmlzaXRhIjoiNyJ9';
 const teams = ['Monterrey', 'Guadalajara'] as const;
 const numbers = Array.from({ length: 13 }, (_, index) => index + 1);
 const original = numbers
@@ -26,66 +25,19 @@ const fixturePlayer = (number: number, side: number): Player => ({
   imgSrc: '',
 });
 
-function reportFixture({
-  incomplete = false,
-  conflict = false,
-  wrongMatch = false,
-  wrongClub = false,
-}: {
-  incomplete?: boolean;
-  conflict?: boolean;
-  wrongMatch?: boolean;
-  wrongClub?: boolean;
-} = {}) {
+function reportFixture(conflict: boolean): OfficialLineupsResult {
+  const rows = (side: number) =>
+    numbers.map(number => ({
+      name:
+        conflict && !side && number === 1
+          ? 'Nombre discrepante'
+          : fixtureName(number, side).toUpperCase(),
+      number,
+      titular: number <= 11,
+    }));
   return {
-    name: 'informe.html',
-    mimeType: 'text/html',
-    buffer: Buffer.from(`
-      <script>var idPtdo="${wrongMatch ? 159741 : officialId}";</script>
-      ${['titulares', 'suplentes']
-        .map(
-          role => `
-        <div id="${role}_infa"></div>
-        <div class="alineacionesS">
-          ${teams
-            .map(
-              (team, side) => `
-            <div class="alineacionMin">
-              <div class="header">
-                <h4>${side ? 'Visitante' : 'Local'}</h4>
-                <a href="/cancha/club/${side ? 7 : wrongClub ? 1 : 14}/${team.toLowerCase()}" title=""></a>
-              </div>
-              <ul class="lista-posiciones">
-                ${
-                  incomplete && role === 'suplentes' && side === 1
-                    ? 'Sin información'
-                    : numbers
-                        .filter(
-                          number => number <= 11 === (role === 'titulares'),
-                        )
-                        .map(
-                          number => `
-                    <li>
-                      <div class="detalle">
-                        <h3 class="nombre"><a>${
-                          conflict && !side && number === 1
-                            ? 'Nombre discrepante'
-                            : fixtureName(number, side).toUpperCase()
-                        }</a></h3>
-                        <p><strong class="numero"><span></span> #${number}</strong> Defensa</p>
-                      </div>
-                    </li>`,
-                        )
-                        .join('')
-                }
-              </ul>
-            </div>`,
-            )
-            .join('')}
-        </div>`,
-        )
-        .join('')}
-    `),
+    match: { ligaMxMatchId: officialId, local: teams[0], visitante: teams[1] },
+    lineups: { local: rows(0), visitor: rows(1) },
   };
 }
 
@@ -113,14 +65,19 @@ async function openMatch(
     withId = true,
     missing = false,
     ambiguous = false,
+    conflict = false,
+    importFailure = false,
   }: {
     admin: boolean;
     withId?: boolean;
     missing?: boolean;
     ambiguous?: boolean;
+    conflict?: boolean;
+    importFailure?: boolean;
   },
 ) {
   const writes: AdminWriteRequest[] = [];
+  const imports: unknown[] = [];
   const token = testToken(admin);
   const email = 'lineups-fixture@example.test';
   const reply = {
@@ -155,6 +112,29 @@ async function openMatch(
           user_id: 'test-user',
         },
       });
+    }
+    if (url.pathname.endsWith('/importLigaMxLineups')) {
+      if (route.request().method() === 'OPTIONS')
+        return route.fulfill({ headers: reply });
+      expect(route.request().headers().authorization).toBe(`Bearer ${token}`);
+      imports.push(route.request().postDataJSON());
+      return route.fulfill(
+        importFailure
+          ? {
+              headers: reply,
+              status: 400,
+              json: {
+                error: {
+                  status: 'FAILED_PRECONDITION',
+                  message: 'Informe incompleto.',
+                },
+              },
+            }
+          : {
+              headers: reply,
+              json: { result: reportFixture(conflict) },
+            },
+      );
     }
     if (url.pathname.endsWith('/applyAdminUpdates')) {
       if (route.request().method() === 'OPTIONS')
@@ -238,18 +218,21 @@ async function openMatch(
   await expect(
     card.getByRole('heading', { name: 'Alineaciones', exact: true }),
   ).toBeVisible();
-  return { detail, card, writes };
+  return { detail, card, writes, imports };
 }
 
 test('oculta la importación en una sesión autenticada sin privilegios', async ({
   page,
 }) => {
-  const { card, detail, writes } = await openMatch(page, { admin: false });
+  const { card, detail, writes, imports } = await openMatch(page, {
+    admin: false,
+  });
   await expect(
     card.getByRole('button', { name: 'Importar alineaciones' }),
   ).toHaveCount(0);
   await expect(detail.getByTitle('Editar información')).toHaveCount(0);
   expect(writes).toEqual([]);
+  expect(imports).toEqual([]);
 });
 
 test('permite configurar un ID numérico y explica cuando falta', async ({
@@ -277,47 +260,37 @@ test('permite configurar un ID numérico y explica cuando falta', async ({
   expect(writes[0].expectedRevisions).toHaveProperty(`matches/${id}`);
 });
 
-test('verifica ruta, ID, equipos y las cuatro listas antes de crear el borrador', async ({
+test('informa que la consulta oficial devolvió un informe incompleto', async ({
   page,
 }) => {
-  const { card, writes } = await openMatch(page, { admin: true });
-  await card.getByRole('button', { name: 'Importar alineaciones' }).click();
+  const { card, writes, imports } = await openMatch(page, {
+    admin: true,
+    importFailure: true,
+  });
+  expect(imports).toEqual([]);
+  const importButton = card.getByRole('button', {
+    name: 'Importar alineaciones',
+  });
+  await importButton.click();
   await expect(
-    card.getByRole('link', { name: 'informe oficial de Liga MX' }),
-  ).toHaveAttribute('href', reportUrl);
-  const file = card.getByLabel('Archivo HTML del informe');
-  for (const [input, message] of [
-    [
-      reportFixture({ wrongMatch: true }),
-      'El archivo no corresponde al ID oficial',
-    ],
-    [
-      reportFixture({ wrongClub: true }),
-      'Los equipos del archivo no coinciden',
-    ],
-    [reportFixture({ incomplete: true }), 'Informe incompleto'],
-  ] as const) {
-    await file.setInputFiles(input);
-    await expect(
-      card.getByRole('alert').filter({ hasText: message }),
-    ).toBeVisible();
-  }
+    card.getByRole('alert').filter({ hasText: 'Informe incompleto.' }),
+  ).toBeVisible();
+  await expect(importButton).toBeEnabled();
   await expect(card.getByText('Borrador del informe oficial')).toHaveCount(0);
+  expect(imports).toEqual([{ data: { matchId: id } }]);
   expect(writes).toEqual([]);
 });
 
 test('cancela una importación completa sin cambiar lo publicado', async ({
   page,
 }) => {
-  const { card, writes } = await openMatch(page, { admin: true });
+  const { card, writes, imports } = await openMatch(page, { admin: true });
   const importButton = card.getByRole('button', {
     name: 'Importar alineaciones',
   });
   await importButton.click();
-  await card
-    .getByLabel('Archivo HTML del informe')
-    .setInputFiles(reportFixture());
   await expect(card.getByText('Borrador del informe oficial')).toBeVisible();
+  expect(imports).toEqual([{ data: { matchId: id } }]);
   await expect(
     card.getByRole('button', { name: 'Guardar Alineaciones' }),
   ).toBeEnabled();
@@ -343,11 +316,9 @@ test('resuelve desacuerdos, da de alta un suplente y publica ambos equipos con e
     admin: true,
     missing: true,
     ambiguous: true,
+    conflict: true,
   });
   await card.getByRole('button', { name: 'Importar alineaciones' }).click();
-  await card
-    .getByLabel('Archivo HTML del informe')
-    .setInputFiles(reportFixture({ conflict: true }));
   await expect(
     card.getByText('3 registros por resolver antes de guardar.'),
   ).toBeVisible();

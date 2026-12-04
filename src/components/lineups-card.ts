@@ -15,12 +15,11 @@ import '@material/web/icon/icon.js';
 import { MdDialog } from '@material/web/dialog/dialog.js';
 
 import { comparePlayersByPositionAndNumber } from '../utils/playerOrder.js';
+import { fetchOfficialLineups } from '../services/firebaseService.js';
 import {
   buildImportedLineup,
   isLigaMxMatchId,
   lineupSides,
-  officialReportUrl,
-  parseOfficialLineups,
   playerIdentity,
   reconcileOfficialLineups,
   uniqueJerseys,
@@ -252,14 +251,6 @@ export class LineupsCard extends LitElement {
         justify-self: start;
       }
 
-      .import-file {
-        display: grid;
-        gap: 6px;
-      }
-
-      #dialogImport a {
-        color: var(--md-sys-color-primary);
-      }
     `,
   ];
 
@@ -276,12 +267,11 @@ export class LineupsCard extends LitElement {
     'idle';
   @state() private lineupSaveMessage = '';
   @state() private lineupError = '';
-  @query('#dialogImport') private importDialog?: MdDialog;
   @query('player-registration-dialog') private registrationDialog?: PlayerRegistrationDialog;
   @state() private importedLineups: OfficialLineups | null = null;
   @state() private importChoices = new Map<OfficialLineupPlayer, string>();
   @state() private importError = '';
-  @state() private importing = false;
+  @state() private importRequest: symbol | null = null;
   @state() private importingPlayer: OfficialLineupPlayer | null = null;
   private importBase = '';
 
@@ -300,8 +290,7 @@ export class LineupsCard extends LitElement {
       return this._renderReadOnlyLineups();
     }
 
-    const reportUrl = officialReportUrl(this.match);
-    const importReady = reportUrl !== null;
+    const importReady = isLigaMxMatchId(this.match.ligaMxMatchId);
     const draft = this.importedLineups;
     const draftReady = draft ? this._reviewedLineups(draft) : null;
     const stale = Boolean(draft && this._publishedLineups() !== this.importBase);
@@ -427,7 +416,9 @@ export class LineupsCard extends LitElement {
               `
         }
         <div class="card-footer">
-          ${this.lineupError
+          ${this.importError
+            ? html`<p class="lineup-limit-error" role="alert">${this.importError}</p>`
+            : this.lineupError
             ? html`<p class="lineup-limit-error" role="alert">${this.lineupError}</p>`
             : this.lineupSaveMessage
               ? html`<p class="lineup-save-status" role="status">${this.lineupSaveMessage}</p>`
@@ -440,19 +431,19 @@ export class LineupsCard extends LitElement {
             : html`
                 ${!importReady
                   ? html`<span id="missing-official-id" class="lineup-save-status">
-                      ${isLigaMxMatchId(this.match.ligaMxMatchId)
-                        ? 'Falta el ID oficial de uno de los equipos.'
-                        : 'Agrega el ID oficial de Liga MX al editar el partido.'}
+                      Agrega el ID oficial de Liga MX al editar el partido.
                     </span>`
                   : null}
                 <md-outlined-button
-                  ?disabled=${!importReady || this.lineupSaveState === 'saving'}
+                  ?disabled=${!importReady || this.importRequest !== null || this.lineupSaveState === 'saving'}
                   aria-describedby=${importReady ? '' : 'missing-official-id'}
-                  @click=${this._openImport}
-                ><md-icon slot="icon">file_upload</md-icon>Importar alineaciones</md-outlined-button>
+                  @click=${this._importLineups}
+                ><md-icon slot="icon">download</md-icon>
+                  ${this.importRequest ? 'Consultando Liga MX…' : 'Importar alineaciones'}
+                </md-outlined-button>
               `}
           <md-filled-button
-            ?disabled=${(this.lineupsCollapsed && !draft) || !canSave || this.lineupSaveState === 'saving' || this.addPlayerSide !== null}
+            ?disabled=${(this.lineupsCollapsed && !draft) || !canSave || this.importRequest !== null || this.lineupSaveState === 'saving' || this.addPlayerSide !== null}
             @click=${this.updateLineups}
           >
             <md-icon slot="icon">save</md-icon>
@@ -460,8 +451,6 @@ export class LineupsCard extends LitElement {
           </md-filled-button>
         </div>
       </div>
-
-      ${importReady ? this._renderImportDialog(reportUrl) : null}
 
       <md-dialog id="dialogLineups" type="alert">
         <div slot="headline">Alineaciones Guardadas</div>
@@ -587,7 +576,6 @@ export class LineupsCard extends LitElement {
         previous.visitante !== this.match.visitante
       )
     ) {
-      this.importDialog?.close();
       if (this.importingPlayer) {
         this.registrationDialog?.close();
         this._closePlayerRegistrationDialog();
@@ -601,61 +589,45 @@ export class LineupsCard extends LitElement {
     }
   }
 
-  private _renderImportDialog(reportUrl: string) {
-    return html`
-      <md-dialog id="dialogImport" type="modal">
-        <div slot="headline">Importar alineaciones</div>
-        <div slot="content">
-          <p>
-            Abre el <a href=${reportUrl} target="_blank" rel="noopener noreferrer">informe oficial de Liga MX</a>
-            y guarda la página como HTML. Carga el archivo aquí para revisar el borrador de ambos equipos.
-          </p>
-          <label class="import-file">
-            Archivo HTML del informe
-            <input type="file" accept=".html,.htm,text/html" @change=${this._readImport} ?disabled=${this.importing} />
-          </label>
-          ${this.importError ? html`<p class="lineup-limit-error" role="alert">${this.importError}</p>` : null}
-        </div>
-        <div slot="actions">
-          <md-outlined-button @click=${() => this.importDialog?.close()}>Cancelar</md-outlined-button>
-        </div>
-      </md-dialog>
-    `;
-  }
+  private async _importLineups() {
+    if (
+      !this.isAdmin ||
+      this.importRequest ||
+      !isLigaMxMatchId(this.match.ligaMxMatchId)
+    ) return;
 
-  private _openImport() {
-    if (!this.isAdmin || this.importing || !officialReportUrl(this.match)) return;
-    this.importError = '';
-    this.importDialog?.show();
-  }
-
-  private async _readImport(event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = '';
-    const current = this.match;
-    if (!this.isAdmin || !file || this.importing || !officialReportUrl(current)) return;
-
-    this.importing = true;
+    const request = Symbol();
+    const matchId = this.match.idMatch;
+    const published = this._publishedLineups();
+    this.importRequest = request;
     this.importError = '';
     try {
-      if (file.size > 5 * 1024 * 1024) throw new Error('El archivo debe pesar como máximo 5 MB.');
-      const source = await file.text();
-      if (!this.isAdmin || !this.importDialog?.open || current !== this.match) return;
-      this.importedLineups = parseOfficialLineups(source, current);
-      this.importBase = this._publishedLineups();
+      const { lineups, match } = await fetchOfficialLineups(matchId);
+      if (request !== this.importRequest || !this.isAdmin || this.match.idMatch !== matchId) return;
+      if (
+        match.ligaMxMatchId !== this.match.ligaMxMatchId ||
+        match.local !== this.match.local ||
+        match.visitante !== this.match.visitante
+      ) {
+        this.importError = 'Cambió el partido durante la consulta. Vuelve a importar.';
+        return;
+      }
+      this.importedLineups = lineups;
+      this.importBase = published;
       this.lineupError = '';
       this.lineupSaveMessage = '';
-      this.importDialog.close();
     } catch (error) {
-      this.importError = error instanceof Error ? error.message : 'No se pudo leer el archivo.';
+      if (request !== this.importRequest) return;
+      this.importError = error instanceof Error ? error.message : 'No se pudo consultar Liga MX.';
     } finally {
-      this.importing = false;
+      if (request === this.importRequest) this.importRequest = null;
     }
   }
 
   private _cancelImport() {
     this.importedLineups = null;
+    this.importRequest = null;
+    this.importError = '';
     this.importChoices = new Map();
     this.importBase = '';
     this.lineupError = '';
@@ -830,7 +802,7 @@ export class LineupsCard extends LitElement {
   }
 
   private updateLineups() {
-    if (!this.isAdmin || !this.match || this.lineupSaveState === 'saving' || this.addPlayerSide) return;
+    if (!this.isAdmin || !this.match || this.importRequest || this.lineupSaveState === 'saving' || this.addPlayerSide) return;
     const draft = this.importedLineups;
     const review = draft ? this._reviewedLineups(draft) : null;
     if (review && (!review.complete || this._publishedLineups() !== this.importBase)) return;

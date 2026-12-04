@@ -15,9 +15,9 @@ const app = initializeApp({
   databaseURL: 'https://ligamx-b16f7-default-rtdb.firebaseio.com',
 });
 
-async function call(data, token) {
+async function call(data, token, operation = 'applyAdminUpdates') {
   const response = await fetch(
-    `http://${functionsHost}/${projectId}/us-central1/applyAdminUpdates`,
+    `http://${functionsHost}/${projectId}/us-central1/${operation}`,
     {
       method: 'POST',
       headers: {
@@ -146,4 +146,43 @@ assert.equal(removed.data?.ok, true);
 assert.equal((await officialIdRef.once('value')).val(), null);
 
 console.log('ID oficial: autorización, validación, guardado y retiro verificados.');
+
+const importMatchId = 902;
+const importMatch = getDatabase().ref(`/matches/${importMatchId}`);
+const importLineups = (data, token) => call(data, token, 'importLigaMxLineups');
+const readRequest = { matchId: importMatchId };
+const pilotMatch = {
+  local: 'Monterrey',
+  visitante: 'Guadalajara',
+  lineupLocal: [{ number: 99, titular: true }],
+  lineupVisitor: [{ number: 88, titular: true }],
+};
+await importMatch.set(pilotMatch);
+
+for (const token of [undefined, ordinaryToken]) {
+  const result = await importLineups(readRequest, token);
+  assert.equal(result.status, 403);
+}
+assert.equal((await importLineups({ matchId: 'https://ligamx.net/' }, idToken)).status, 400);
+assert.equal((await importLineups({ matchId: 903 }, idToken)).status, 404);
+const missingOfficialId = await importLineups(readRequest, idToken);
+assert.equal(missingOfficialId.body.error.status, 'FAILED_PRECONDITION');
+
+if (process.env.CHECK_LIGA_MX_REPORT === '159740') {
+  await importMatch.update({ ligaMxMatchId: 159740 });
+  const before = (await importMatch.once('value')).val();
+  const response = await importLineups(readRequest, idToken);
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const { match, lineups } = response.data;
+  assert.deepEqual(match, { ligaMxMatchId: 159740, local: 'Monterrey', visitante: 'Guadalajara' });
+  for (const side of [lineups.local, lineups.visitor]) {
+    assert.equal(side.filter(player => player.titular).length, 11);
+    assert.equal(side.filter(player => !player.titular).length, 10);
+  }
+  assert.ok(lineups.local.some(player => player.number === 22 && player.name === 'Luis Cárdenas'));
+  assert.deepEqual((await importMatch.once('value')).val(), before);
+  assert.equal((await getDatabase().ref(`/adminRevisions/matches/${importMatchId}`).once('value')).val(), null);
+  console.log('Informe real 159740: 11 titulares y 10 suplentes de cada equipo, sin escrituras del callable.');
+}
+console.log('Importación: autorización, ID interno, registro inexistente y partido sin ID oficial verificados.');
 await deleteApp(app);
