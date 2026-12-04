@@ -90,7 +90,20 @@ function validateRequest(data) {
   ) {
     throw new HttpsError('invalid-argument', 'Faltan revisiones esperadas.');
   }
-  const resources = [...new Set(Object.keys(updates).map(resourceForPath))];
+  const resources = [...new Set(Object.entries(updates).map(([path, value]) => {
+    const resource = resourceForPath(path);
+    const [root, , field, nested] = segments(path);
+    if (root === 'matches') {
+      const officialId = field === 'ligaMxMatchId' ? value : field ? undefined : value?.ligaMxMatchId;
+      if (
+        (field === 'ligaMxMatchId' && nested) ||
+        (officialId != null && (!Number.isSafeInteger(officialId) || officialId < 1))
+      ) {
+        throw new HttpsError('invalid-argument', 'El ID oficial de Liga MX debe ser un entero mayor que cero.');
+      }
+    }
+    return resource;
+  }))];
   if (!resources.length)
     throw new HttpsError('invalid-argument', 'No hay cambios para guardar.');
   resources.forEach(resource => {

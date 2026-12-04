@@ -1,15 +1,18 @@
-import { initializeApp } from 'firebase-admin/app';
+import { deleteApp, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import assert from 'node:assert/strict';
 
+if (!process.env.FIREBASE_AUTH_EMULATOR_HOST || !process.env.FIREBASE_DATABASE_EMULATOR_HOST) {
+  throw new Error('Ejecuta esta prueba con los emuladores de Auth y Realtime Database.');
+}
 const projectId = process.env.GCLOUD_PROJECT || 'ligamx-b16f7';
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
 const functionsHost = process.env.FUNCTIONS_EMULATOR_HOST || '127.0.0.1:5001';
 
-initializeApp({
+const app = initializeApp({
   projectId,
-  databaseURL: `https://${projectId}-default-rtdb.firebaseio.com`,
+  databaseURL: 'https://ligamx-b16f7-default-rtdb.firebaseio.com',
 });
 
 async function call(data, token) {
@@ -28,19 +31,23 @@ async function call(data, token) {
   return { status: response.status, body, data: body.data ?? body.result };
 }
 
-const customToken = await getAuth().createCustomToken('admin-test', {
-  admin: true,
-});
-const tokenResponse = await fetch(
-  `http://${authHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=fake-api-key`,
-  {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ token: customToken, returnSecureToken: true }),
-  },
-);
-const { idToken } = await tokenResponse.json();
-assert.ok(idToken, 'El emulador de Auth debe emitir un token admin.');
+async function tokenFor(uid, admin) {
+  const customToken = await getAuth().createCustomToken(uid, { admin });
+  const tokenResponse = await fetch(
+    `http://${authHost}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=fake-api-key`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: customToken, returnSecureToken: true }),
+    },
+  );
+  const { idToken } = await tokenResponse.json();
+  assert.ok(idToken, 'El emulador de Auth debe emitir un token admin.');
+  return idToken;
+}
+
+const idToken = await tokenFor('admin-test', true);
+const ordinaryToken = await tokenFor('user-test', false);
 
 const request = {
   updates: { '/matches/900/local': 'América' },
@@ -112,3 +119,31 @@ assert.ok(
 );
 
 console.log('Callable admin: autorización, éxito, conflicto y carrera verificados.');
+
+const officialIdPath = '/matches/901/ligaMxMatchId';
+
+function officialIdRequest(value, revision) {
+  return {
+    updates: { [officialIdPath]: value },
+    expectedRevisions: { 'matches/901': revision },
+  };
+}
+
+const unauthorizedOfficialId = await call(officialIdRequest(159740, 0), ordinaryToken);
+assert.ok([401, 403].includes(unauthorizedOfficialId.status));
+
+for (const value of ['159740', 'https://ligamx.net/159740', -1, 1.5]) {
+  const invalid = await call(officialIdRequest(value, 0), idToken);
+  assert.equal(invalid.status, 400, JSON.stringify(invalid.body));
+}
+const officialIdRef = getDatabase().ref(officialIdPath);
+assert.equal((await officialIdRef.once('value')).val(), null);
+const official = await call(officialIdRequest(159740, 0), idToken);
+assert.equal(official.data?.ok, true);
+assert.equal((await officialIdRef.once('value')).val(), 159740);
+const removed = await call(officialIdRequest(null, 1), idToken);
+assert.equal(removed.data?.ok, true);
+assert.equal((await officialIdRef.once('value')).val(), null);
+
+console.log('ID oficial: autorización, validación, guardado y retiro verificados.');
+await deleteApp(app);
