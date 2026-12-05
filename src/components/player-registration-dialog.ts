@@ -125,6 +125,7 @@ export class PlayerRegistrationDialog extends LitElement {
   @query('#newPlayerImageFile')
   private readonly newPlayerImageFile!: HTMLInputElement;
 
+  private importedRegistration = false;
   @state() private pastedImageBlob: Blob | null = null;
   @state() private pastedImagePreviewUrl = '';
   @state() private isUploadingImage = false;
@@ -296,17 +297,29 @@ export class PlayerRegistrationDialog extends LitElement {
   }
 
   /** Opens a fresh registration form once the host has supplied its team. */
-  open() {
+  open(prefill?: { name: string; number: number }) {
     this._resetForm();
+    this.importedRegistration = Boolean(prefill);
     this.updateComplete.then(() => {
+      if (prefill) {
+        this.newPlayerNameField.value = prefill.name;
+        this.newPlayerFullNameField.value = prefill.name;
+        this.newPlayerNumberField.value = String(prefill.number);
+        this.newPlayerNumberField.readOnly = true;
+      }
       this.renderRoot.querySelector<MdDialog>('#dialogAddPlayer')?.show();
     });
+  }
+
+  close() {
+    this._cancel();
   }
 
   private _resetForm() {
     if (this.newPlayerNameField) this.newPlayerNameField.value = '';
     if (this.newPlayerPositionField) this.newPlayerPositionField.value = '';
     if (this.newPlayerNumberField) {
+      this.newPlayerNumberField.readOnly = false;
       this.newPlayerNumberField.value = '';
       this.newPlayerNumberField.setCustomValidity('');
     }
@@ -352,6 +365,8 @@ export class PlayerRegistrationDialog extends LitElement {
   private async _save() {
     if (!this.isAdmin || !this.match || !this.side) return;
     const side = this.side;
+    const teamKey = this._teamKey();
+    const importing = this.importedRegistration;
 
     const name = this.newPlayerNameField?.value?.trim();
     const position = this.newPlayerPositionField?.value?.trim();
@@ -390,7 +405,7 @@ export class PlayerRegistrationDialog extends LitElement {
       try {
         imgSrc = await uploadPlayerImage(
           this.pastedImageBlob,
-          this._teamKey(),
+          teamKey,
           number,
         );
       } catch (error) {
@@ -403,6 +418,7 @@ export class PlayerRegistrationDialog extends LitElement {
       }
     }
     this.isUploadingImage = false;
+    if (importing && (!this.isAdmin || !this.dialog.open || teamKey !== this._teamKey())) return;
 
     const player: Player = {
       id: crypto.randomUUID(),
@@ -423,8 +439,8 @@ export class PlayerRegistrationDialog extends LitElement {
     this.dispatchEvent(
       dispatchEventMatchUpdated(
         {
-          ...this.additionalUpdates,
-          [`/players/${this._teamKey()}`]: players,
+          ...(importing ? {} : this.additionalUpdates),
+          [`/players/${teamKey}`]: players,
         },
         result => {
           if (!result.ok) {

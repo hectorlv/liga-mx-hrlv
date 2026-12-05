@@ -6,6 +6,7 @@ import {
 } from 'firebase/database';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { normalizeMatches } from '../utils/matchData.js';
+import type { OfficialLineupsResult } from '../utils/officialLineups.js';
 import {
   FirebaseUpdates,
   AdminWriteRequest,
@@ -189,4 +190,13 @@ export async function saveUpdates(
     'applyAdminUpdates',
   );
   return (await write(buildAdminWriteRequest(updates, revisions))).data;
+}
+
+export async function fetchOfficialLineups(matchId: number): Promise<OfficialLineupsResult> {
+  const read = httpsCallable<{ matchId: number }, OfficialLineupsResult>(
+    getFunctions(undefined, 'us-central1'),
+    'importLigaMxLineups',
+    { timeout: 18_000 },
+  );
+  return (await read({ matchId })).data;
 }
