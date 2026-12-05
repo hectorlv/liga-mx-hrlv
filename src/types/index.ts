@@ -4,6 +4,8 @@ export type MatchPublicationStatus = 'postponed' | 'cancelled';
 export interface Match {
   /** Clave persistente de Realtime Database; nunca es el índice de un arreglo. */
   idMatch: number;
+  /** Identificador idPartido del informe arbitral de Liga MX. */
+  ligaMxMatchId?: number;
   estadio: string;
   fecha: string | Date;
   hora: string;

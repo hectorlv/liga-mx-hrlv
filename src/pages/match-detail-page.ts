@@ -26,6 +26,7 @@ import {
   replaceDateSeparator,
 } from '../utils/dateUtils.js';
 import { getTeamImage } from '../utils/imageUtils.js';
+import { isLigaMxMatchId } from '../utils/officialLineups.js';
 import {
   buildPhaseEvent,
   calculateSequenceForEditedEvent,
@@ -685,7 +686,7 @@ export class MatchDetailPage extends LitElement {
         </div>
 
         ${
-          this.isEditing
+          this.isEditing && this.isAdmin
             ? html`
                 <div class="edit-form">
                   <md-filled-text-field
@@ -730,6 +731,12 @@ export class MatchDetailPage extends LitElement {
                       <div slot="headline">Cancelado</div>
                     </md-select-option>
                   </md-filled-select>
+                  <md-filled-text-field
+                    label="ID oficial de Liga MX"
+                    id="ligaMxMatchIdInput"
+                    inputmode="numeric"
+                    .value=${this.match.ligaMxMatchId == null ? '' : String(this.match.ligaMxMatchId)}
+                  ></md-filled-text-field>
                   ${penaltyFieldsTemplate}
                 </div>
                 ${
@@ -945,6 +952,16 @@ export class MatchDetailPage extends LitElement {
     const statusSelect = this.renderRoot.querySelector(
       '#statusSelect',
     ) as MdFilledSelect;
+    const officialIdInput =
+      this.renderRoot.querySelector<MdFilledTextField>('#ligaMxMatchIdInput')!;
+    const officialIdText = officialIdInput.value.trim();
+    const officialId = officialIdText ? Number(officialIdText) : null;
+    if (officialIdText && (!/^\d+$/.test(officialIdText) || !isLigaMxMatchId(officialId))) {
+      officialIdInput.setCustomValidity('Indica un ID oficial entero mayor que cero.');
+      officialIdInput.reportValidity();
+      return;
+    }
+    officialIdInput.setCustomValidity('');
     const parsedDate = fechaInput.value;
     const parsedTime = horaInput.value;
     if (
@@ -970,6 +987,9 @@ export class MatchDetailPage extends LitElement {
       statusSelect.value === 'scheduled'
         ? null
         : (statusSelect.value as MatchPublicationStatus);
+    if ((this.match.ligaMxMatchId ?? null) !== officialId) {
+      updates[`/matches/${this.match.idMatch}/ligaMxMatchId`] = officialId;
+    }
     if (this._isFinalSecondLeg()) {
       const penaltyLocalInput = this.renderRoot.querySelector(
         '#penaltyLocalInput',

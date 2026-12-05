@@ -3,6 +3,7 @@ import { getDatabase } from 'firebase-admin/database';
 import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { createFirebaseReader, createPublicDataHandler } from './public-api.js';
 import { createLigaMcpHandler } from './liga-mcp.js';
+import { isLigaMxMatchId, readOfficialLineups } from './official-lineups.js';
 
 const firebaseApp = initializeApp({
   databaseURL: 'https://ligamx-b16f7-default-rtdb.firebaseio.com',
@@ -17,6 +18,24 @@ export const publicData = onRequest(
 export const ligaMcp = onRequest(
   { region: 'us-central1', invoker: 'public', minInstances: 0, maxInstances: 2, memory: '1GiB', timeoutSeconds: 60 },
   createLigaMcpHandler(createFirebaseReader(firebaseApp.options.databaseURL)),
+);
+
+export const importLigaMxLineups = onCall(
+  { region: 'us-central1', timeoutSeconds: 15, maxInstances: 2 },
+  async request => {
+    if (request.auth?.token.admin !== true) {
+      throw new HttpsError('permission-denied', 'Se requiere permiso administrativo.');
+    }
+
+    const { matchId } = request.data ?? {};
+    if (!Number.isSafeInteger(matchId) || matchId < 0) {
+      throw new HttpsError('invalid-argument', 'El identificador del partido no es válido.');
+    }
+
+    const snapshot = await database.ref(`matches/${matchId}`).get();
+    if (!snapshot.exists()) throw new HttpsError('not-found', 'No se encontró el partido.');
+    return readOfficialLineups(snapshot.val());
+  },
 );
 
 const ALLOWED_ROOTS = new Set([
@@ -90,7 +109,20 @@ function validateRequest(data) {
   ) {
     throw new HttpsError('invalid-argument', 'Faltan revisiones esperadas.');
   }
-  const resources = [...new Set(Object.keys(updates).map(resourceForPath))];
+  const resources = [...new Set(Object.entries(updates).map(([path, value]) => {
+    const resource = resourceForPath(path);
+    const [root, , field, nested] = segments(path);
+    if (root === 'matches') {
+      const officialId = field === 'ligaMxMatchId' ? value : field ? undefined : value?.ligaMxMatchId;
+      if (
+        (field === 'ligaMxMatchId' && nested) ||
+        (officialId != null && !isLigaMxMatchId(officialId))
+      ) {
+        throw new HttpsError('invalid-argument', 'El ID oficial de Liga MX debe ser un entero mayor que cero.');
+      }
+    }
+    return resource;
+  }))];
   if (!resources.length)
     throw new HttpsError('invalid-argument', 'No hay cambios para guardar.');
   resources.forEach(resource => {

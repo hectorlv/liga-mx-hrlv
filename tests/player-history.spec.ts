@@ -97,7 +97,8 @@ const matches = [
     jornada: 20,
     lineupLocal: [
       { number: 9, titular: true, salioDeCambio: true },
-      { number: 10, entroDeCambio: true },
+      { number: 10, titular: false, entroDeCambio: true },
+      { number: 12, titular: false },
     ],
     events: [substitution, fulltime],
   }),
@@ -149,6 +150,39 @@ for (const side of ['local', 'visitor'] as const) {
     expect(result.get(9)?.[0].starter).toBe(true);
   });
 }
+
+test('solo los suplentes que entraron cuentan como participación', () => {
+  const fixture = match({
+    lineupLocal: [
+      { number: 9, titular: true, salioDeCambio: true },
+      { number: 10, titular: false },
+      { number: 11, titular: false, entroDeCambio: true },
+      { number: 12, titular: false },
+      {
+        number: 13,
+        titular: false,
+        entroDeCambio: false,
+        salioDeCambio: false,
+      },
+    ],
+    events: [
+      substitution,
+      { ...substitution, id: 'sub-visitor', team: 'visitor', playerIn: 12 },
+      { ...red, player: 13 },
+      fulltime,
+    ],
+  });
+  const appearances = getTeamPlayerAppearances([fixture], 'América');
+  expect([...appearances.keys()]).toEqual([9, 10, 11]);
+  expect(appearances.get(10)?.[0]).toMatchObject({
+    minutes: 30,
+    starter: false,
+  });
+  expect(appearances.get(11)?.[0]).toMatchObject({
+    minutes: 90,
+    starter: false,
+  });
+});
 
 test('solo partidos finalizados del equipo y orden de fecha ascendente', () => {
   const rows = getTeamPlayerAppearances(
@@ -329,6 +363,11 @@ test('tabla accesible, totales, historial histórico y un solo desplegable', asy
   await expect(
     page.getByRole('table').locator('tbody tr').getByRole('cell').last(),
   ).toHaveText('No');
+  const unused = page
+    .locator('team-page .player-card')
+    .filter({ hasText: 'Jugador Sin Partidos' });
+  await expect(unused.locator('.stat-pj .stat-value')).toHaveText('0');
+  await expect(unused.locator('.stat-min .stat-value')).toHaveText("0'");
   await page
     .getByRole('button', { name: 'Ver partidos de Jugador Sin Partidos' })
     .click();
@@ -340,6 +379,56 @@ test('tabla accesible, totales, historial histórico y un solo desplegable', asy
       () => (window as typeof window & { historyWrites: number }).historyWrites,
     ),
   ).toBe(0);
+});
+
+test('excluye suplentes sin jugar del ranking de minutos y de la Regla de Menores', async ({
+  page,
+}) => {
+  await openFixture(page);
+  await page.evaluate(
+    ({ players, fixture }) => {
+      const stats = document.createElement('stats-page');
+      Object.assign(stats, {
+        teams: ['América', 'Atlas'],
+        players: new Map([['América', players]]),
+        matchesList: [fixture],
+      });
+      document.body.replaceChildren(stats);
+    },
+    {
+      players: players.map(player => ({ ...player, birthDate: '01/01/2008' })),
+      fixture: match({
+        lineupLocal: [
+          { number: 9, titular: true, salioDeCambio: true },
+          { number: 10, titular: false },
+          { number: 12, titular: false },
+        ],
+        events: [substitution, fulltime],
+      }),
+    },
+  );
+
+  const stats = page.locator('stats-page');
+  const ranking = stats.locator('.card').filter({
+    has: page.getByRole('heading', { name: /Más Minutos Jugados/ }),
+  });
+  await expect(ranking.getByText('Suplente', { exact: true })).toBeVisible();
+  await expect(ranking.getByText("30'", { exact: true })).toBeVisible();
+  await expect(ranking.getByText('Sin partidos', { exact: true })).toHaveCount(
+    0,
+  );
+  await stats.getByRole('button', { name: 'Equipos' }).click();
+  const youthRow = stats
+    .locator('.team-summary-row')
+    .filter({ hasText: 'América' });
+  await expect(youthRow.getByRole('cell')).toHaveText([
+    '1',
+    'América',
+    '2',
+    "90'",
+    "0'",
+    "90'",
+  ]);
 });
 
 test('actualiza el historial abierto y lo cierra si desaparece el jugador', async ({

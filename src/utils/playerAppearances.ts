@@ -13,28 +13,47 @@ export interface PlayerAppearance {
   starter: boolean | undefined;
 }
 
-/** Conserva las reglas de minutos de la lista de jugadores (sin tiempo añadido). */
-function appearanceMinutes(
+/** Devuelve null si el suplente de la alineación no registró participación. */
+export function getLineupPlayerMinutes(
   player: PlayerGame,
   match: Match,
   side: TeamSide,
-): number {
+): number | null {
+  // Los registros históricos sin titularidad explícita conservan sus minutos.
+  const listedSubstitute = player.titular === false;
   const substitutions = getSubstitutionEvents(match.events);
-  const inMinute = player.entroDeCambio
-    ? (substitutions.find(
-        event => event.team === side && event.playerIn === player.number,
-      )?.minute ?? 0)
-    : 0;
-  const outMinute = player.salioDeCambio
-    ? (substitutions.find(
-        event => event.team === side && event.playerOut === player.number,
-      )?.minute ?? 90)
-    : (getCardEvents(match.events).find(
-        event =>
-          event.team === side &&
-          event.player === player.number &&
-          event.cardType === 'red',
-      )?.minute ?? 90);
+  const entry =
+    listedSubstitute || player.entroDeCambio
+      ? substitutions.find(
+          event => event.team === side && event.playerIn === player.number,
+        )
+      : undefined;
+  const exit =
+    listedSubstitute || player.salioDeCambio
+      ? substitutions.find(
+          event => event.team === side && event.playerOut === player.number,
+        )
+      : undefined;
+  if (
+    listedSubstitute &&
+    !player.entroDeCambio &&
+    !player.salioDeCambio &&
+    !entry &&
+    !exit
+  ) {
+    return null;
+  }
+
+  const inMinute = entry?.minute ?? 0;
+  const outMinute =
+    exit || player.salioDeCambio
+      ? (exit?.minute ?? 90)
+      : (getCardEvents(match.events).find(
+          event =>
+            event.team === side &&
+            event.player === player.number &&
+            event.cardType === 'red',
+        )?.minute ?? 90);
   return outMinute - inMinute;
 }
 
@@ -60,18 +79,6 @@ export function appearancePhase(match: Match): string {
   );
 }
 
-function createPlayerAppearance(
-  player: PlayerGame,
-  match: Match,
-  side: TeamSide,
-): PlayerAppearance {
-  return {
-    match,
-    minutes: appearanceMinutes(player, match, side),
-    starter: player.titular ?? (player.entroDeCambio ? false : undefined),
-  };
-}
-
 /** Solo participaciones del equipo consultado; también alimentan los totales PJ/Min. */
 export function getTeamPlayerAppearances(
   matches: Match[],
@@ -84,8 +91,14 @@ export function getTeamPlayerAppearances(
     const side = match.local === team ? 'local' : 'visitor';
     const lineup = side === 'local' ? match.lineupLocal : match.lineupVisitor;
     for (const player of lineup || []) {
+      const minutes = getLineupPlayerMinutes(player, match, side);
+      if (minutes === null) continue;
       const rows = appearances.get(player.number) ?? [];
-      rows.push(createPlayerAppearance(player, match, side));
+      rows.push({
+        match,
+        minutes,
+        starter: player.titular ?? (player.entroDeCambio ? false : undefined),
+      });
       appearances.set(player.number, rows);
     }
   }

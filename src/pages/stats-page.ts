@@ -15,9 +15,9 @@ import {
   dispatchEventMatchUpdated,
   getCardEvents,
   getGoalEvents,
-  getSubstitutionEvents,
 } from '../utils/functionUtils';
 import { hasMatchEnded } from '../utils/matchStatus.js';
+import { getLineupPlayerMinutes } from '../utils/playerAppearances.js';
 import {
   readImageFromClipboard,
   uploadPlayerImage,
@@ -2949,37 +2949,12 @@ export class StatsPage extends LitElement {
       teamTag: TeamSide,
       playerList: Player[],
     ) => {
-      lineup.forEach(player => {
+      for (const player of lineup) {
+        const minutes = getLineupPlayerMinutes(player, match, teamTag);
+        if (minutes === null) continue;
         const stat = ensurePlayer(teamName, player.number, playerList);
-        const inMinute = player.entroDeCambio
-          ? (getSubstitutionEvents(match.events)?.find(
-              s => s.playerIn === player.number && s.team === teamTag,
-            )?.minute ?? 0)
-          : 0;
-        let outMinute = 90;
-        if (player.salioDeCambio) {
-          outMinute =
-            getSubstitutionEvents(match.events)?.find(
-              s => s.playerOut === player.number && s.team === teamTag,
-            )?.minute ?? 90;
-        } else if (
-          getCardEvents(match.events)?.some(
-            c =>
-              c.player === player.number &&
-              c.team === teamTag &&
-              c.cardType === 'red',
-          )
-        ) {
-          outMinute =
-            getCardEvents(match.events)?.find(
-              c =>
-                c.player === player.number &&
-                c.team === teamTag &&
-                c.cardType === 'red',
-            )?.minute ?? 90;
-        }
-        stat.minutes += outMinute - inMinute;
-      });
+        stat.minutes += minutes;
+      }
     };
 
     const calculateU23Minutes = (
@@ -2992,49 +2967,23 @@ export class StatsPage extends LitElement {
       const u23Players = playerList.filter(isU23MexicanPlayer);
       const teamStat = ensureTeam(teamName);
       let minutesByU23 = 0;
-      lineup.forEach(playerGame => {
-        if (u23Players.some(p => p.number === playerGame.number)) {
-          u23PlayersSet(teamName).add(playerGame.number);
-          const inMinute = playerGame.entroDeCambio
-            ? (getSubstitutionEvents(match.events)?.find(
-                s => s.playerIn === playerGame.number && s.team === teamTag,
-              )?.minute ?? 0)
-            : 0;
-          let outMinute = 90;
-          if (playerGame.salioDeCambio) {
-            outMinute =
-              getSubstitutionEvents(match.events)?.find(
-                s => s.playerOut === playerGame.number && s.team === teamTag,
-              )?.minute ?? 90;
-          } else if (
-            getCardEvents(match.events)?.some(
-              c =>
-                c.player === playerGame.number &&
-                c.team === teamTag &&
-                c.cardType === 'red',
-            )
-          ) {
-            outMinute =
-              getCardEvents(match.events)?.find(
-                c =>
-                  c.player === playerGame.number &&
-                  c.team === teamTag &&
-                  c.cardType === 'red',
-              )?.minute ?? 90;
-          }
-          const minutesPlayed = outMinute - inMinute;
-          teamStat.u23totalMinutes += minutesPlayed;
-          minutesByU23 += minutesPlayed;
-          const playerKey = this._callupPreviewKey(
-            this._teamKey(teamName),
-            playerGame.number,
-          );
-          u23PlayerMinutes.set(
-            playerKey,
-            (u23PlayerMinutes.get(playerKey) ?? 0) + minutesPlayed,
-          );
-        }
-      });
+      for (const player of lineup) {
+        if (!u23Players.some(candidate => candidate.number === player.number))
+          continue;
+        const minutes = getLineupPlayerMinutes(player, match, teamTag);
+        if (minutes === null) continue;
+        u23PlayersSet(teamName).add(player.number);
+        teamStat.u23totalMinutes += minutes;
+        minutesByU23 += minutes;
+        const playerKey = this._callupPreviewKey(
+          this._teamKey(teamName),
+          player.number,
+        );
+        u23PlayerMinutes.set(
+          playerKey,
+          (u23PlayerMinutes.get(playerKey) ?? 0) + minutes,
+        );
+      }
       // Máximo 225 minutos contables por partido
       teamStat.u23countedMinutes += Math.min(minutesByU23, 225);
       teamStat.u23PlayersCount = u23PlayersSet(teamName).size;
