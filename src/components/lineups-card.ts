@@ -721,22 +721,22 @@ export class LineupsCard extends LitElement {
   }
 
   private _onLineupChange(e: Event, side: TeamSide, playerId: number) {
-    if (!this.isAdmin) return;
-    if (!this.match) return;
+    if (!this.isAdmin || !this.match) return;
     const key = side === 'local' ? 'lineupLocal' : 'lineupVisitor';
     const lineup = [...(this.match[key] || [])];
-    if ((e.target as MdCheckbox).checked) {
-      if (!lineup.some(p => p.number === playerId)) {
-        if (lineup.filter(player => player.titular).length >= 11) {
-          (e.target as MdCheckbox).checked = false;
-          this.lineupError = 'Cada equipo puede registrar un máximo de 11 titulares.';
-          return;
-        }
-        lineup.push({ number: playerId, titular: true });
+    const checkbox = e.target as MdCheckbox;
+    const index = lineup.findIndex(player => player.number === playerId);
+    if (checkbox.checked && !lineup[index]?.titular) {
+      if (lineup.filter(player => player.titular).length >= 11) {
+        checkbox.checked = false;
+        this.lineupError = 'Cada equipo puede registrar un máximo de 11 titulares.';
+        return;
       }
-    } else {
-      const idx = lineup.findIndex(p => p.number === playerId);
-      if (idx !== -1) lineup.splice(idx, 1);
+      const starter = { ...lineup[index], number: playerId, titular: true };
+      if (index === -1) lineup.push(starter);
+      else lineup[index] = starter;
+    } else if (!checkbox.checked && index !== -1) {
+      lineup.splice(index, 1);
     }
     this.lineupError = '';
     this.lineupSaveMessage = '';

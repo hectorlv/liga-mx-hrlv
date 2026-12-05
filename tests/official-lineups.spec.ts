@@ -67,6 +67,7 @@ async function openMatch(
     ambiguous = false,
     conflict = false,
     importFailure = false,
+    lineupLocal = original,
   }: {
     admin: boolean;
     withId?: boolean;
@@ -74,6 +75,7 @@ async function openMatch(
     ambiguous?: boolean;
     conflict?: boolean;
     importFailure?: boolean;
+    lineupLocal?: Match['lineupLocal'];
   },
 ) {
   const writes: AdminWriteRequest[] = [];
@@ -192,7 +194,7 @@ async function openMatch(
           golLocal: 0,
           golVisitante: 0,
           events: [],
-          lineupLocal: data.original,
+          lineupLocal: data.lineupLocal,
           lineupVisitor: data.original,
         },
       ];
@@ -200,7 +202,7 @@ async function openMatch(
       root.players = new Map(data.players);
       root.stadiums = ['Estadio BBVA'];
     },
-    { id, officialId, withId, teams, players, original },
+    { id, officialId, withId, teams, players, original, lineupLocal },
   );
 
   await page.getByRole('button', { name: 'Abrir acceso admin' }).click();
@@ -374,4 +376,50 @@ test('resuelve desacuerdos, da de alta un suplente y publica ambos equipos con e
     [`${matchPath}/lineupVisitor`]: published,
   });
   expect(writes[1].expectedRevisions).toHaveProperty(`matches/${id}`);
+});
+
+test('promueve un suplente importado desde el editor manual de alineaciones', async ({
+  page,
+}) => {
+  const substitute = { number: 13, titular: false, entroDeCambio: true };
+  const otherSubstitute = { number: 1, titular: false };
+  const { card, writes } = await openMatch(page, {
+    admin: true,
+    lineupLocal: [...original, substitute, otherSubstitute],
+  });
+
+  await card.getByRole('button', { name: 'Ver alineaciones' }).click();
+  const local = card.locator('.team-column').first();
+  await local.locator('#lineupLocal-12').locator('..').click();
+  await expect(local.getByText('Titulares: 10/11')).toBeVisible();
+  await local.locator('#lineupLocal-13').locator('..').click();
+  await expect(local.getByText('Titulares: 11/11')).toBeVisible();
+  await expect(local.locator('#lineupLocal-13')).toHaveJSProperty(
+    'checked',
+    true,
+  );
+
+  await local.locator('#lineupLocal-1').locator('..').click();
+  await expect(card.getByRole('alert')).toContainText(
+    'Cada equipo puede registrar un máximo de 11 titulares.',
+  );
+  await expect(local.locator('#lineupLocal-1')).toHaveJSProperty(
+    'checked',
+    false,
+  );
+  expect(writes).toEqual([]);
+
+  await card.getByRole('button', { name: 'Guardar Alineaciones' }).click();
+  await expect(
+    card.getByText('Las alineaciones han sido actualizadas correctamente.'),
+  ).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0].updates).toEqual({
+    [`${matchPath}/lineupLocal`]: [
+      ...original.filter(player => player.number !== 12),
+      { ...substitute, titular: true },
+      otherSubstitute,
+    ],
+    [`${matchPath}/lineupVisitor`]: original,
+  });
 });
