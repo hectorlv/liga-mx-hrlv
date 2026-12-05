@@ -374,11 +374,11 @@ test('ruta, métodos y Origin se validan sin ejecutar herramientas ni leer Fireb
 function statisticsData() {
   const event = overrides => ({ id: 'goal', type: 'goal', team: 'local', player: 9, assist: 10, minute: 10, period: '1T', sequence: 1, ...overrides });
   return { teams: ['América', 'Atlas', 'Toluca'], players: {
-    'América': [{ number: 9, name: 'José Uno', fullName: 'José Uno Completo', id: 'stable-9', birthDate: 'privado', imgSrc: 'secreto' }, { number: 10, name: 'Asistente' }],
+    'América': [{ number: 9, name: 'José Uno', fullName: 'José Uno Completo', id: 'stable-9', birthDate: 'privado', imgSrc: 'secreto' }, { number: 10, name: 'Asistente' }, { number: 12, name: 'Suplente sin jugar' }],
     Atlas: [{ number: 4, name: 'Defensa' }], Toluca: [],
   }, matches: {
     7: match({ golLocal: 2, golVisitante: 0,
-      lineupLocal: [{ number: 9, titular: true, salioDeCambio: true }, { number: 10, entroDeCambio: true }],
+      lineupLocal: [{ number: 9, titular: true, salioDeCambio: true }, { number: 10, titular: false }, { number: 12, titular: false }],
       lineupVisitor: [{ number: 4, titular: true }], events: [event({}),
         event({ id: 'own', player: 4, ownGoal: true, assist: 10, minute: 20 }),
         event({ id: 'penalty', period: 'PEN', minute: 120 }),
@@ -436,6 +436,12 @@ test('rankings y jugador conservan créditos, tarjetas, minutos y filtros de fas
   assert.equal(player.historial[0].idMatch, 7);
   const substitute = await call('consultar_jugador', { equipo: 'América', dorsal: 10 });
   assert.equal(substitute.estadisticas.minutos, 30);
+  const unused = await call('consultar_jugador', { equipo: 'América', dorsal: 12 });
+  assert.equal(unused.estadisticas.participaciones, 0);
+  assert.equal(unused.estadisticas.minutos, 0);
+  assert.deepEqual(unused.historial, []);
+  const minutes = await call('consultar_estadisticas', { metrica: 'minutos' });
+  assert.ok(minutes.ranking.every(row => row.jugador.number !== 12));
   const defender = await call('consultar_jugador', { equipo: 'Atlas', dorsal: 4 });
   assert.equal(defender.estadisticas.autogoles, 1);
   assert.equal(defender.estadisticas.minutos, 70);
