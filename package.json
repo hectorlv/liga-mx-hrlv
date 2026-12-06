@@ -71,8 +71,5 @@
     "singleQuote": true,
     "arrowParens": "avoid"
   },
-  "customElements": "dist/custom-elements.json",
-  "overrides": {
-    "glob": "11.1.0"
-  }
+  "customElements": "dist/custom-elements.json"
 }
