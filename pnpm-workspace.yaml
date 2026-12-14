@@ -13,6 +13,8 @@ overrides:
   "terser@<5": "^4.8.2"
   "terser@>=5 <5.51.3": "^5.51.3"
   "brace-expansion@>=2 <3": "^2.1.7"
+  css-what@>=2.0.0 <8.1.0: ^8.1.0
+  protobufjs@<=7.6.5: ^7.6.6
 
 allowBuilds:
   "@firebase/util": false
