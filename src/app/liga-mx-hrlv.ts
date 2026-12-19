@@ -529,6 +529,8 @@ export class LigaMxHrlv extends LitElement {
 
   private readonly app: FirebaseApp;
   private analytics?: Analytics;
+  private analyticsAuthReady = false;
+  private trackedPublicView: string | null = null;
 
   @property({ attribute: false }) auth: Auth;
 
@@ -772,6 +774,7 @@ export class LigaMxHrlv extends LitElement {
       if (Object.keys(updates).length) void this._savePlayoffUpdates(updates);
     }
     this._syncDocumentTitle();
+    this._trackPublicView();
   }
 
   private _getTab() {
@@ -922,7 +925,9 @@ export class LigaMxHrlv extends LitElement {
     this._boundScroll();
     this._subscribePublicData();
     this._unsubscribeAuth = onAuthStateChanged(this.auth, async user => {
+      this.analyticsAuthReady = true;
       this.user = user;
+      this.requestUpdate();
       this.isAdmin = false;
       this._syncRouteFromUrl();
 
@@ -1010,6 +1015,8 @@ export class LigaMxHrlv extends LitElement {
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    this.analyticsAuthReady = false;
+    this.trackedPublicView = null;
     window.removeEventListener('popstate', this._boundRouteChange);
     window.removeEventListener('scroll', this._boundScroll);
     this._unsubscribeAuth?.();
@@ -1102,6 +1109,7 @@ export class LigaMxHrlv extends LitElement {
           config: { send_page_view: false },
         });
         this._trackPageView();
+        this.requestUpdate();
       })
       .catch(() => undefined);
   }
@@ -1114,6 +1122,39 @@ export class LigaMxHrlv extends LitElement {
       page_path: `${window.location.pathname}${window.location.search}`,
       page_title: document.title,
     });
+  }
+
+  // Count visible destinations, not data refreshes or arbitrary URL changes.
+  private _trackPublicView() {
+    const matchId = this.routedMatchId;
+    const viewingTable =
+      matchId === null && this.routedTeamName === null && this.selectedTab === 'Tabla General';
+    const view = matchId !== null ? `match:${matchId}` : viewingTable ? 'table' : null;
+
+    if (view !== this.trackedPublicView) this.trackedPublicView = null;
+    if (
+      !view ||
+      view === this.trackedPublicView ||
+      !this.analytics ||
+      !this.analyticsAuthReady ||
+      this.user ||
+      window.location.origin !== 'https://ligamx.hectorrlove.com'
+    ) return;
+
+    const pageLocation = window.location.origin + window.location.pathname;
+    if (matchId !== null) {
+      const match = this.matchesList.find(item => String(item.idMatch) === matchId);
+      if (!match || !this.renderRoot.querySelector('match-detail-page')) return;
+      logEvent(this.analytics, 'match_detail_view', {
+        match_id: String(match.idMatch),
+        jornada: String(match.jornada),
+        page_location: pageLocation,
+      });
+    } else {
+      if (!this.table.length || !this.renderRoot.querySelector('table-page')) return;
+      logEvent(this.analytics, 'standings_view', { page_location: pageLocation });
+    }
+    this.trackedPublicView = view;
   }
 
   private _tabHref(tab: string): string {
