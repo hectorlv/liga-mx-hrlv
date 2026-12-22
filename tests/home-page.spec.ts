@@ -1,4 +1,5 @@
 import { expect, test, type Page } from 'playwright/test';
+import { readFile } from 'node:fs/promises';
 import type { Match } from '../src/types/index.js';
 
 function createMatch(
@@ -183,6 +184,43 @@ test('explica cuando Mi equipo no tiene próximo partido ni resultados', async (
   const myTeam = page.getByRole('region', { name: 'Mi equipo' });
   await expect(myTeam).toContainText('No hay un próximo partido disponible.');
   await expect(myTeam).toContainText('Aún no hay resultados finalizados.');
+  await expect(myTeam.getByRole('button', { name: 'Descargar calendario (.ics)' })).toBeDisabled();
+});
+
+test('descarga un archivo ICS con los próximos partidos del equipo seleccionado', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-08-09T15:00:00-06:00') });
+  const postponed = createMatch(4, 'Atlas', 'Pachuca', '20:00');
+  postponed.status = 'postponed';
+  await mountHomeFixture(page, [
+    createMatch(1, 'América', 'Atlas', '18:00'),
+    createMatch(2, 'Atlas', 'Pachuca', '21:00'),
+    createMatch(3, 'Cruz Azul', 'Pachuca', '22:00'),
+    postponed,
+  ], { favorite: 'Atlas' });
+  const myTeam = page.getByRole('region', { name: 'Mi equipo' });
+  const button = myTeam.getByRole('button', { name: 'Descargar calendario (.ics)' });
+  await expect(button).toBeEnabled();
+  await expect(myTeam).toContainText('2 partidos próximos');
+  const downloadPromise = page.waitForEvent('download');
+  await button.click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^atlas-.*\.ics$/);
+  const content = await readFile((await download.path())!, 'utf8');
+  expect(content.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+  expect(content).toContain('SUMMARY:América vs Atlas');
+  expect(content).toContain('SUMMARY:Atlas vs Pachuca');
+  expect(content).not.toContain('SUMMARY:Cruz Azul vs Pachuca');
+
+  await myTeam.getByRole('button', { name: 'Cambiar' }).click();
+  await myTeam.locator('#favorite-team').selectOption('Cruz Azul');
+  await expect(myTeam).toContainText('1 partido próximo');
+  const otherDownload = page.waitForEvent('download');
+  await button.click();
+  const other = await otherDownload;
+  expect(other.suggestedFilename()).toMatch(/^cruz-azul-.*\.ics$/);
+  const otherContent = await readFile((await other.path())!, 'utf8');
+  expect(otherContent.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+  expect(otherContent).toContain('SUMMARY:Cruz Azul vs Pachuca');
 });
 
 test('identifica si Mi equipo fue local o visitante en sus resultados', async ({

@@ -11,6 +11,10 @@ import { getGoalEvents } from '../utils/functionUtils.js';
 import { getTeamImage } from '../utils/imageUtils.js';
 import { EDITORIAL_TOURNAMENT } from '../utils/tournamentRules.js';
 import {
+  buildTeamCalendar,
+  getTeamCalendarMatches,
+} from '../utils/teamCalendar.js';
+import {
   getLiveMatchPeriodLabel,
   hasMatchEnded,
   hasMatchStarted,
@@ -470,6 +474,11 @@ export class HomePage extends LitElement {
       .my-team-result { display: flex; justify-content: space-between; gap: 12px; padding-top: 7px; border-top: 1px solid var(--md-sys-color-outline-variant); color: inherit; font-size: .85rem; text-decoration: none; }
       .my-team-result strong { color: var(--md-sys-color-on-surface); }
       .my-team-empty { margin: 0; color: #475569; font-size: .9rem; }
+      .my-team-calendar { display: grid; gap: 6px; justify-items: start; }
+      .my-team-calendar .action-link { font: inherit; font-weight: 700; background: var(--md-sys-color-surface); cursor: pointer; }
+      .my-team-calendar .action-link:disabled { opacity: .6; cursor: not-allowed; }
+      .my-team-calendar p { margin: 0; color: var(--md-sys-color-on-surface); font-size: .8rem; }
+      .my-team-calendar .download-error { color: var(--md-sys-color-error); }
 
       .action-link,
       .panel-link {
@@ -583,6 +592,7 @@ export class HomePage extends LitElement {
   @property({ type: Boolean }) isAdmin = false;
   @state() private favoriteTeam = '';
   @state() private isPickingFavorite = false;
+  @state() private calendarDownloadError = '';
 
   override connectedCallback() {
     super.connectedCallback();
@@ -794,6 +804,7 @@ export class HomePage extends LitElement {
     const live = team ? this._getLiveTeamMatch(team) : null;
     const next = team && !live ? this._getNextTeamMatch(team) : null;
     const results = team ? this._getTeamResults(team) : [];
+    const calendarCount = team ? getTeamCalendarMatches(this.matchesList, team).length : 0;
     return html`
       <section class="panel my-team-panel" aria-label="Mi equipo">
         <div class="my-team-heading">
@@ -811,6 +822,14 @@ export class HomePage extends LitElement {
             </div>
           </div>
           ${live ? this._renderMyTeamMatch(live, 'En vivo', true) : next ? this._renderMyTeamMatch(next, this._getFocusLabel(next), false) : html`<p class="my-team-empty">No hay un próximo partido disponible.</p>`}
+          <div class="my-team-calendar">
+            <button class="action-link" type="button"
+              ?disabled=${calendarCount === 0} @click=${this._downloadFavoriteCalendar}>
+              <md-icon aria-hidden="true">calendar_month</md-icon> Descargar calendario (.ics)
+            </button>
+            <p>${calendarCount ? `${calendarCount} ${calendarCount === 1 ? 'partido próximo' : 'partidos próximos'}. Compatible con Apple Calendar y Google Calendar. Horarios sujetos a cambios; no se sincroniza automáticamente.` : 'No hay próximos partidos con horario confirmado para descargar.'}</p>
+            ${this.calendarDownloadError ? html`<p role="alert" class="download-error">${this.calendarDownloadError}</p>` : ''}
+          </div>
           <div class="my-team-results" aria-label="Últimos resultados">
             <h3>Últimos resultados</h3>
             ${results.length ? results.map(match => this._renderMyTeamResult(match, team)) : html`<p class="my-team-empty">Aún no hay resultados finalizados.</p>`}
@@ -865,12 +884,37 @@ export class HomePage extends LitElement {
 
   private _openFavoritePicker = () => { this.isPickingFavorite = true; };
   private _cancelFavoritePicker = () => { this.isPickingFavorite = false; };
-  private _clearFavorite = () => { this.favoriteTeam = ''; this.isPickingFavorite = false; this._writeFavoriteTeam(''); };
+  private _clearFavorite = () => { this.favoriteTeam = ''; this.calendarDownloadError = ''; this.isPickingFavorite = false; this._writeFavoriteTeam(''); };
   private _saveFavorite = (event: Event) => {
     const team = (event.target as HTMLSelectElement).value;
     this.favoriteTeam = team;
+    this.calendarDownloadError = '';
     this.isPickingFavorite = false;
     this._writeFavoriteTeam(team);
+  };
+
+  private _downloadFavoriteCalendar = () => {
+    this.calendarDownloadError = '';
+    const calendar = buildTeamCalendar(this.matchesList, this.favoriteTeam);
+    if (!calendar) {
+      this.calendarDownloadError = 'No hay próximos partidos con horario confirmado.';
+      return;
+    }
+    try {
+      const url = URL.createObjectURL(new Blob([calendar.content], { type: 'text/calendar;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = calendar.filename;
+      document.body.append(link);
+      try {
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      }
+    } catch {
+      this.calendarDownloadError = 'No se pudo iniciar la descarga. Inténtalo de nuevo.';
+    }
   };
 
   private _readFavoriteTeam(): string { try { return localStorage.getItem(FAVORITE_TEAM_STORAGE_KEY) || ''; } catch { return ''; } }
