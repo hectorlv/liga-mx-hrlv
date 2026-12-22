@@ -910,7 +910,7 @@ export class LigaMxHrlv extends LitElement {
           : html``;
       case 'Consistencia':
         return this.isAdmin
-          ? html`<consistency-page .matchesList=${this.matchesList} .players=${this.players}></consistency-page>`
+          ? html`<consistency-page .matchesList=${this.matchesList} .players=${this.players} .teams=${this.teams}></consistency-page>`
           : html``;
       default:
         return html``;
