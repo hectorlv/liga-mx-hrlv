@@ -124,6 +124,14 @@ Los estados son `scheduled`, `live`, `finished`, `postponed` y `cancelled`. Solo
 
 Las cuatro rutas envían `Cache-Control: private, no-store, max-age=0`, tanto en respuestas correctas como en errores, para evitar almacenamiento en navegador y CDN. La función hace lecturas REST nuevas de `/matches` y `/teams`, que ya son públicas, sin caché del SDK ni escrituras. Admite `GET` y `HEAD`; responde 400 para una jornada inválida, 404 si no existe, 405 para otros métodos y 503 cuando no puede obtener los datos.
 
+### Suscripción de calendario por equipo
+
+`GET /api/calendario/guadalajara.ics` (o `HEAD`) devuelve iCalendar público en `text/calendar; charset=utf-8`. El slug procede de los nombres canónicos de equipos (sin acentos, en minúsculas y con guiones); un equipo desconocido o ambiguo no devuelve un calendario. La URL es estable entre torneos. Incluye los encuentros con fecha y horario del torneo vigente, también los finalizados, y omite aplazados, cancelados y plazas sin asignar. El identificador oficial permite actualizar la hora de un partido sin cambiar su UID. La duración de dos horas es estimada. Los errores de lectura se devuelven como 503 y no como calendarios vacíos; un equipo válido sin encuentros programados devuelve cero eventos. Las respuestas exitosas de esta ruta pueden almacenarse hasta cinco minutos y los errores no se almacenan.
+
+En **Mi equipo**, Apple Calendar puede suscribirse mediante `webcal://`; Google Calendar permite agregar la URL HTTPS desde «Otros calendarios → Desde URL» en una computadora. La renovación depende de la aplicación de calendario. Al sustituirse el torneo vigente, el feed deja de servir los encuentros del torneo anterior: no es un archivo histórico. La descarga estática conserva únicamente futuros encuentros programados y no recibe cambios automáticamente.
+
+Para publicar este cambio, despliega primero `functions:publicData` y después Hosting; el rewrite `/api/**` ya existe. No es necesario cambiar la base de datos ni sus reglas.
+
 Las representaciones HTML/JSON siguen disponibles para consulta manual en el dominio anterior y en `https://ligamx-b16f7.firebaseapp.com`. La skill actual utiliza las herramientas del MCP público descrito abajo y conserva los enlaces JSON como recuperación manual. El parámetro opcional `consulta` distingue URLs sin cambiar los datos; no elimina copias internas de una herramienta ni garantiza que pueda acceder al sitio.
 
 Las cabeceras del servidor y el parámetro no garantizan que la herramienta web de ChatGPT descarte sus propias copias ni que pueda acceder a la URL. `consultadoEn` permite detectar respuestas antiguas; no indica cuándo se modificaron los datos deportivos. La verificación HTTP con `curl` y la ejecución de la skill dentro de ChatGPT se comprueban por separado.

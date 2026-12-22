@@ -4,6 +4,21 @@ import { resolveMatchStatus } from './matchStatus.js';
 import { EDITORIAL_TOURNAMENT } from './tournamentRules.js';
 
 const CALENDAR_HOST = 'ligamx.hectorrlove.com';
+export type CalendarMode = 'download' | 'subscription';
+
+export function teamCalendarSlug(team: string): string {
+  return team
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+export function teamCalendarUrl(team: string): string {
+  return `https://${CALENDAR_HOST}/api/calendario/${teamCalendarSlug(team)}.ics`;
+}
+
 const MATCH_DURATION_MS = 2 * 60 * 60 * 1000;
 
 interface CalendarMatch {
@@ -25,29 +40,38 @@ function matchUid(match: Match): string | null {
   return `${EDITORIAL_TOURNAMENT.id}-${match.idMatch}@${CALENDAR_HOST}`;
 }
 
-/** Calendar entries only for upcoming, scheduled games with a real kickoff. */
+/** Downloads include upcoming games; subscriptions retain completed games of the current tournament. */
 export function getTeamCalendarMatches(
   matches: Match[],
   team: string,
   now: Date = new Date(),
+  mode: CalendarMode = 'download',
 ): CalendarMatch[] {
   if (!team.trim() || !Number.isFinite(now.getTime())) return [];
   const entries: CalendarMatch[] = [];
   for (const match of matches) {
     if (
-      !match.local?.trim() ||
-      !match.visitante?.trim() ||
+      typeof match.local !== 'string' ||
+      !match.local.trim() ||
+      typeof match.visitante !== 'string' ||
+      !match.visitante.trim() ||
       (match.local !== team && match.visitante !== team)
     )
       continue;
     const events = Object.values(match.events ?? {}).filter(Boolean);
-    if (resolveMatchStatus({ ...match, events }) !== 'scheduled') continue;
+    const status = resolveMatchStatus({ ...match, events });
+    if (
+      status === 'postponed' ||
+      status === 'cancelled' ||
+      (mode === 'download' && status !== 'scheduled')
+    )
+      continue;
     const start = formatDate(match.fecha, match.hora);
     const uid = matchUid(match);
     if (
       start instanceof Date &&
       Number.isFinite(start.getTime()) &&
-      start.getTime() >= now.getTime() &&
+      (mode === 'subscription' || start.getTime() >= now.getTime()) &&
       uid
     ) {
       entries.push({ match, start, uid });
@@ -101,16 +125,18 @@ export function buildTeamCalendar(
   matches: Match[],
   team: string,
   now: Date = new Date(),
+  mode: CalendarMode = 'download',
 ): { filename: string; content: string; count: number } | null {
-  const entries = getTeamCalendarMatches(matches, team, now);
-  if (!entries.length) return null;
+  if (!Number.isFinite(now.getTime()) || !team.trim()) return null;
+  const entries = getTeamCalendarMatches(matches, team, now, mode);
+  if (!entries.length && mode === 'download') return null;
   const stamp = calendarDate(now);
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//Liga MX HRLV//Calendario de partidos//ES',
     'CALSCALE:GREGORIAN',
-    `X-WR-CALNAME:${calendarText(`${team} · ${EDITORIAL_TOURNAMENT.label}`)}`,
+    `X-WR-CALNAME:${calendarText(`${team} · ${mode === 'subscription' ? 'Liga MX HRLV' : EDITORIAL_TOURNAMENT.label}`)}`,
   ];
   for (const { match, start, uid } of entries) {
     const end = new Date(start.getTime() + MATCH_DURATION_MS);
@@ -125,20 +151,14 @@ export function buildTeamCalendar(
       `DTSTART:${calendarDate(start)}`,
       `DTEND:${calendarDate(end)}`,
       `SUMMARY:${calendarText(`${match.local} vs ${match.visitante}`)}`,
-      `DESCRIPTION:${calendarText(`${EDITORIAL_TOURNAMENT.label} · ${round}. Duración estimada: 2 horas. Horario sujeto a cambios; esta descarga no se sincroniza automáticamente.`)}`,
+      `DESCRIPTION:${calendarText(`${EDITORIAL_TOURNAMENT.label} · ${round}. Duración estimada: 2 horas. ${mode === 'subscription' ? 'Horario sujeto a cambios; la actualización depende de tu aplicación de calendario.' : 'Horario sujeto a cambios; esta descarga no se sincroniza automáticamente.'}`)}`,
     );
-    if (match.estadio?.trim())
+    if (typeof match.estadio === 'string' && match.estadio.trim())
       lines.push(`LOCATION:${calendarText(match.estadio)}`);
     lines.push(`URL:https://${CALENDAR_HOST}/`, 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
-  const slug =
-    team
-      .normalize('NFD')
-      .replace(/\p{M}/gu, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'equipo';
+  const slug = teamCalendarSlug(team) || 'equipo';
   return {
     filename: `${slug}-${EDITORIAL_TOURNAMENT.id}.ics`,
     content: `${lines.map(foldLine).join('\r\n')}\r\n`,

@@ -366,3 +366,28 @@ test.describe('destacados con alineaciones listas', () => {
     await expect(page.locator('.hero')).toHaveClass(/is-compact/);
   });
 });
+
+test('ofrece suscripción Apple y enlace Google del equipo incluso sin partidos', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (value: string) => { sessionStorage.setItem('test-clipboard', value); } },
+    });
+  });
+  await mountHomeFixture(page, [], { favorite: 'América' });
+  const myTeam = page.getByRole('region', { name: 'Mi equipo' });
+  const apple = myTeam.getByRole('link', { name: 'Suscribirme (Apple Calendar)' });
+  await expect(apple).toHaveAttribute('href', 'webcal://ligamx.hectorrlove.com/api/calendario/america.ics');
+  await myTeam.getByText('Google Calendar u otra aplicación', { exact: true }).click();
+  const address = myTeam.getByRole('textbox', { name: 'Enlace de suscripción' });
+  await expect(address).toHaveValue('https://ligamx.hectorrlove.com/api/calendario/america.ics');
+  await myTeam.getByRole('button', { name: 'Copiar enlace' }).click();
+  await expect(myTeam.getByRole('status')).toHaveText('Enlace copiado.');
+  expect(await page.evaluate(() => sessionStorage.getItem('test-clipboard'))).toBe('https://ligamx.hectorrlove.com/api/calendario/america.ics');
+  await myTeam.getByRole('button', { name: 'Cambiar' }).click();
+  await myTeam.locator('#favorite-team').selectOption('Cruz Azul');
+  await expect(apple).toHaveAttribute('href', 'webcal://ligamx.hectorrlove.com/api/calendario/cruz-azul.ics');
+  await myTeam.getByText('Google Calendar u otra aplicación', { exact: true }).click();
+  await expect(address).toHaveValue('https://ligamx.hectorrlove.com/api/calendario/cruz-azul.ics');
+  expect(await myTeam.locator('.my-team-calendar').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+});

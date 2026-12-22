@@ -13,6 +13,7 @@ import { EDITORIAL_TOURNAMENT } from '../utils/tournamentRules.js';
 import {
   buildTeamCalendar,
   getTeamCalendarMatches,
+  teamCalendarUrl,
 } from '../utils/teamCalendar.js';
 import {
   getLiveMatchPeriodLabel,
@@ -478,6 +479,9 @@ export class HomePage extends LitElement {
       .my-team-calendar .action-link { font: inherit; font-weight: 700; background: var(--md-sys-color-surface); cursor: pointer; }
       .my-team-calendar .action-link:disabled { opacity: .6; cursor: not-allowed; }
       .my-team-calendar p { margin: 0; color: var(--md-sys-color-on-surface); font-size: .8rem; }
+      .my-team-calendar details { width: 100%; min-width: 0; }
+      .my-team-calendar summary { cursor: pointer; font-weight: 700; color: var(--md-sys-color-primary); }
+      .my-team-calendar input { box-sizing: border-box; width: 100%; margin: 6px 0; padding: 8px; border: 1px solid var(--md-sys-color-outline); border-radius: 6px; color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface); font: inherit; }
       .my-team-calendar .download-error { color: var(--md-sys-color-error); }
 
       .action-link,
@@ -593,6 +597,7 @@ export class HomePage extends LitElement {
   @state() private favoriteTeam = '';
   @state() private isPickingFavorite = false;
   @state() private calendarDownloadError = '';
+  @state() private calendarCopyStatus = '';
 
   override connectedCallback() {
     super.connectedCallback();
@@ -804,6 +809,7 @@ export class HomePage extends LitElement {
     const live = team ? this._getLiveTeamMatch(team) : null;
     const next = team && !live ? this._getNextTeamMatch(team) : null;
     const results = team ? this._getTeamResults(team) : [];
+    const subscriptionUrl = team ? teamCalendarUrl(team) : '';
     const calendarCount = team ? getTeamCalendarMatches(this.matchesList, team).length : 0;
     return html`
       <section class="panel my-team-panel" aria-label="Mi equipo">
@@ -823,6 +829,17 @@ export class HomePage extends LitElement {
           </div>
           ${live ? this._renderMyTeamMatch(live, 'En vivo', true) : next ? this._renderMyTeamMatch(next, this._getFocusLabel(next), false) : html`<p class="my-team-empty">No hay un próximo partido disponible.</p>`}
           <div class="my-team-calendar">
+            <a class="action-link" href=${subscriptionUrl.replace('https:', 'webcal:')}>
+              <md-icon aria-hidden="true">event_available</md-icon> Suscribirme (Apple Calendar)
+            </a>
+            <p>Calendario de solo lectura. Incluye los partidos del torneo vigente y se actualiza cuando tu aplicación lo sincroniza.</p>
+            <details>
+              <summary>Google Calendar u otra aplicación</summary>
+              <p>En Google Calendar desde una computadora, abre Otros calendarios → Desde URL y pega este enlace. Después aparecerá en tu móvil.</p>
+              <input aria-label="Enlace de suscripción" readonly .value=${subscriptionUrl} @focus=${(event: FocusEvent) => (event.target as HTMLInputElement).select()}>
+              <button class="action-link" type="button" @click=${this._copyCalendarUrl}>Copiar enlace</button>
+              <p role="status">${this.calendarCopyStatus}</p>
+            </details>
             <button class="action-link" type="button"
               ?disabled=${calendarCount === 0} @click=${this._downloadFavoriteCalendar}>
               <md-icon aria-hidden="true">calendar_month</md-icon> Descargar calendario (.ics)
@@ -884,13 +901,24 @@ export class HomePage extends LitElement {
 
   private _openFavoritePicker = () => { this.isPickingFavorite = true; };
   private _cancelFavoritePicker = () => { this.isPickingFavorite = false; };
-  private _clearFavorite = () => { this.favoriteTeam = ''; this.calendarDownloadError = ''; this.isPickingFavorite = false; this._writeFavoriteTeam(''); };
+  private _clearFavorite = () => { this.favoriteTeam = ''; this.calendarDownloadError = ''; this.calendarCopyStatus = ''; this.isPickingFavorite = false; this._writeFavoriteTeam(''); };
   private _saveFavorite = (event: Event) => {
     const team = (event.target as HTMLSelectElement).value;
     this.favoriteTeam = team;
     this.calendarDownloadError = '';
+    this.calendarCopyStatus = '';
     this.isPickingFavorite = false;
     this._writeFavoriteTeam(team);
+  };
+
+  private _copyCalendarUrl = async () => {
+    const team = this.favoriteTeam;
+    try {
+      await navigator.clipboard.writeText(teamCalendarUrl(team));
+      if (team === this.favoriteTeam) this.calendarCopyStatus = 'Enlace copiado.';
+    } catch {
+      if (team === this.favoriteTeam) this.calendarCopyStatus = 'Selecciona el enlace y cópialo manualmente.';
+    }
   };
 
   private _downloadFavoriteCalendar = () => {
