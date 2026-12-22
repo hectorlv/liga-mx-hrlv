@@ -9,6 +9,7 @@ import {
 } from '../utils/dateUtils.js';
 import { getGoalEvents } from '../utils/functionUtils.js';
 import { getTeamImage } from '../utils/imageUtils.js';
+import { EDITORIAL_TOURNAMENT } from '../utils/tournamentRules.js';
 import {
   getLiveMatchPeriodLabel,
   hasMatchEnded,
@@ -604,7 +605,7 @@ export class HomePage extends LitElement {
           <div class="hero-copy">
             <div class="eyebrow">
               <md-icon>sports_soccer</md-icon>
-              Liga MX HRLV
+              Liga MX HRLV · ${EDITORIAL_TOURNAMENT.label}
             </div>
             <h1>Lo más relevante del torneo</h1>
             <p>
