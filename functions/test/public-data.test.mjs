@@ -216,3 +216,13 @@ test('lector Firebase GET sin SDK ni caché, con límite de tiempo y errores exp
   const failing = createFirebaseReader('https://example.firebaseio.com', async () => ({ ok: false, status: 403 }));
   await assert.rejects(failing('matches'), /403/);
 });
+
+test('identifica el Clausura 2027 y conserva la identidad oficial de cada partido', () => {
+  const result = data({
+    0: match({ ligaMxMatchId: 159778 }),
+    1: match({ ligaMxMatchId: '159779' }),
+    2: match(),
+  });
+  assert.deepEqual(result.torneo, { id: 'liga-mx-hrlv-clausura-2027', nombre: 'Clausura 2027' });
+  assert.deepEqual(result.partidos.map(m => [m.idMatch, m.ligaMxMatchId]), [[0, 159778], [1, null], [2, null]]);
+});
