@@ -64,6 +64,7 @@ import {
 import { calculateTable } from '../utils/tableCalculator.js';
 import { APP_BUILD_DATE, APP_VERSION_LABEL } from '../utils/version.js';
 import { registerServiceWorker } from '../utils/serviceWorker.js';
+import { getPublicViewAnalyticsParams } from '../utils/tournamentRules.js';
 import type { AdminUpdateEventDetail } from '../utils/functionUtils.js';
 import '../utils/material.js';
 
@@ -1146,13 +1147,15 @@ export class LigaMxHrlv extends LitElement {
       const match = this.matchesList.find(item => String(item.idMatch) === matchId);
       if (!match || !this.renderRoot.querySelector('match-detail-page')) return;
       logEvent(this.analytics, 'match_detail_view', {
-        match_id: String(match.idMatch),
-        jornada: String(match.jornada),
+        ...getPublicViewAnalyticsParams(match),
         page_location: pageLocation,
       });
     } else {
       if (!this.table.length || !this.renderRoot.querySelector('table-page')) return;
-      logEvent(this.analytics, 'standings_view', { page_location: pageLocation });
+      logEvent(this.analytics, 'standings_view', {
+        ...getPublicViewAnalyticsParams(),
+        page_location: pageLocation,
+      });
     }
     this.trackedPublicView = view;
   }

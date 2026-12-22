@@ -101,6 +101,7 @@ test('muestra todos los partidos en vivo aunque hayan comenzado a distinta hora'
     ]),
   ]);
 
+  await expect(page.locator('.eyebrow')).toContainText('Clausura 2027');
   const highlights = page.getByLabel('Partidos destacados');
   await expect(highlights.getByRole('link')).toHaveCount(2);
   await expect(highlights.getByRole('link')).toHaveText([

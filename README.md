@@ -118,7 +118,7 @@ La función `publicData` sirve consultas anónimas de solo lectura:
 | Jornada | `https://ligamx.hectorrlove.com/datos/jornadas/14` | `https://ligamx.hectorrlove.com/api/jornadas/14.json` |
 | Tabla | `https://ligamx.hectorrlove.com/datos/tabla` | `https://ligamx.hectorrlove.com/api/tabla.json` |
 
-Sustituye `14` por la jornada requerida. La respuesta incluye el torneo editorial vigente, `zonaHoraria` (`America/Mexico_City`) y `consultadoEn` (instante de lectura, no de edición). Las fechas de partido usan `YYYY-MM-DD`, la hora corresponde a Ciudad de México y `inicio` es el instante ISO equivalente. Fechas y marcadores pendientes son `null`.
+Sustituye `14` por la jornada requerida. La respuesta incluye el torneo editorial vigente, `zonaHoraria` (`America/Mexico_City`) y `consultadoEn` (instante de lectura, no de edición). El identificador `liga-mx-hrlv-clausura-2027` corresponde al Clausura 2027. `idMatch` es interno al torneo; `ligaMxMatchId` es el ID oficial de Liga MX o `null` si aún no está registrado. Las fechas de partido usan `YYYY-MM-DD`, la hora corresponde a Ciudad de México y `inicio` es el instante ISO equivalente. Fechas y marcadores pendientes son `null`.
 
 Los estados son `scheduled`, `live`, `finished`, `postponed` y `cancelled`. Solo `finished` implica finalización; un marcador 0–0 no la demuestra. Los penales permanecen separados de los goles. La tabla usa `calculateTable`, igual que la app, y `provisional` indica si contribuyen marcadores no definitivos. No se recalculan posiciones en el skill.
 
@@ -236,3 +236,7 @@ La bandera `clasificado` de `calculateTable`, compartida por la app, la API púb
 La tabla conserva sus estadísticas y orden en vivo y las reglas anteriores de eliminación/play-in. La nueva garantía se asocia por equipo, sin depender de la posición provisional. Equipos incompletos, identidades duplicadas, jornadas u oponentes repetidos y resultados finales inválidos impiden confirmar plazas. Los escenarios conjuntos siguen pudiendo aportar garantías adicionales al considerar enfrentamientos pendientes. La comprobación con la fotografía del 1 de noviembre identificó América, Guadalajara y Cruz Azul, conservando todas las demás cifras y banderas; evidencia local en `.firebase/qualification-fix/`.
 
 Verificación y publicación: 57 pruebas de datos públicos, clasificación y MCP correctas, junto con typecheck, lint, sintaxis de Functions y build. Las tres pruebas de reglamento y la prueba de interfaz se repitieron cinco veces sin fallos. Hosting, `publicData` y `ligaMcp` desplegados; la tabla publicada muestra las tres marcas y coincide con la API, tabla/liguilla del MCP y base de escenarios. Las lecturas renovadas mantienen 11 candidatos para cinco plazas; el informe de producción completó el cálculo en 11,6 s. No se escribieron datos deportivos ni reglas de Firebase.
+
+### Medición de vistas públicas
+
+Los eventos `match_detail_view` y `standings_view` incluyen `tournament_id` para distinguir torneos aun si se reutilizan los IDs internos. El detalle conserva `match_id` y `jornada`; añade `liga_mx_match_id` solo cuando hay un ID oficial numérico válido. Para consultar estos parámetros en informes de GA4, se debe registrar por separado la dimensión personalizada de ámbito Evento.
