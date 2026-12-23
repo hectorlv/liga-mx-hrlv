@@ -234,3 +234,83 @@ test('lector Firebase GET sin SDK ni caché, con límite de tiempo y errores exp
   const failing = createFirebaseReader('https://example.firebaseio.com', async () => ({ ok: false, status: 403 }));
   await assert.rejects(failing('matches'), /403/);
 });
+
+test('identifica el Clausura 2027 y conserva la identidad oficial de cada partido', () => {
+  const result = data({
+    0: match({ ligaMxMatchId: 159778 }),
+    1: match({ ligaMxMatchId: '159779' }),
+    2: match(),
+  });
+  assert.deepEqual(result.torneo, { id: 'liga-mx-hrlv-clausura-2027', nombre: 'Clausura 2027' });
+  assert.deepEqual(result.partidos.map(m => [m.idMatch, m.ligaMxMatchId]), [[0, 159778], [1, null], [2, null]]);
+});
+
+test('suscripción ICS pública por equipo: GET/HEAD, calendario completo y cambios de horario sin cambiar UID', async () => {
+  const reads = [];
+  const fixtures = {
+    7: match({ ligaMxMatchId: 159778, fecha: '2027/1/8', hora: '19:00' }),
+    8: match({ ligaMxMatchId: 159779, fecha: '2027/1/9', local: 'Toluca', visitante: 'América', hora: '21:00' }),
+    9: match({ local: 'Toluca', visitante: 'Monterrey' }),
+    10: match({ status: 'postponed' }),
+    11: match({ status: 'cancelled' }),
+    12: match({ visitante: '' }),
+    13: match({ fecha: '', hora: '' }),
+    14: match({ ligaMxMatchId: 159780, fecha: '2026/12/1', events: [phase('fulltime')] }),
+    15: match({ ligaMxMatchId: 159781, fecha: '2026/12/22', events: [phase('start')] }),
+  };
+  const options = { read: async key => {
+    reads.push(key);
+    return key === 'teams' ? teams : fixtures;
+  }, clock: () => new Date('2026-12-22T23:00:00Z') };
+  const path = '/api/calendario/america.ics';
+  const first = await request(path, options);
+  assert.equal(first.statusCode, 200);
+  assert.equal(first.contentType, 'text/calendar; charset=utf-8');
+  assert.equal(first.headers['Cache-Control'], 'public, max-age=300, s-maxage=300');
+  assert.match(first.body, /X-WR-CALNAME:América · Liga MX HRLV/);
+  assert.equal(first.body.match(/BEGIN:VEVENT/g).length, 4);
+  assert.match(first.body, /UID:partido-159778@ligamx.hectorrlove.com\r\n/);
+  assert.match(first.body, /DTSTART:20270109T010000Z/);
+  assert.match(first.body, /SUMMARY:Toluca vs América/);
+  assert.match(first.body, /UID:partido-159780@/);
+  assert.match(first.body, /UID:partido-159781@/);
+  assert.doesNotMatch(first.body, /Toluca vs Monterrey|esta descarga no se sincroniza/);
+  fixtures[7].hora = '20:00';
+  const changed = await request(path, options);
+  assert.match(changed.body, /UID:partido-159778@ligamx.hectorrlove.com\r\n/);
+  assert.match(changed.body, /DTSTART:20270109T020000Z/);
+  fixtures[7].status = 'postponed';
+  const postponed = await request(path, options);
+  assert.doesNotMatch(postponed.body, /UID:partido-159778@/);
+  const head = await request(path, { ...options, method: 'HEAD' });
+  assert.equal(head.statusCode, 200);
+  assert.equal(head.contentType, first.contentType);
+  assert.equal(head.body, undefined);
+  assert.deepEqual(reads, ['matches', 'teams', 'matches', 'teams', 'matches', 'teams', 'matches', 'teams']);
+});
+
+test('suscripción ICS: equipo sin partidos, slugs inválidos, fallos de fuente y métodos', async () => {
+  const options = { read: async key => key === 'teams' ? teams : { 7: match() } };
+  const empty = await request('/api/calendario/monterrey.ics', options);
+  assert.equal(empty.statusCode, 200);
+  assert.match(empty.body, /BEGIN:VCALENDAR/);
+  assert.doesNotMatch(empty.body, /BEGIN:VEVENT/);
+  for (const path of ['/api/calendario/desconocido.ics', '/api/calendario/america.json', '/api/calendario/america%2Fteams.ics']) {
+    const res = await request(path, options);
+    assert.equal(res.statusCode, 404);
+    assert.equal(res.headers['Cache-Control'], NO_CACHE);
+    assert.equal(res.contentType, 'json');
+  }
+  const ambiguous = await request('/api/calendario/america.ics', { read: async key => key === 'teams' ? ['América', 'America'] : { 7: match() } });
+  assert.equal(ambiguous.statusCode, 400);
+  for (const read of [async () => null, async () => { throw new Error('private'); }, async key => key === 'teams' ? teams : {}]) {
+    const res = await request('/api/calendario/america.ics', { read });
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.headers['Cache-Control'], NO_CACHE);
+    assert.equal(res.contentType, 'json');
+    assert.doesNotMatch(JSON.stringify(res.body), /private|BEGIN:VCALENDAR/);
+  }
+  const post = await request('/api/calendario/america.ics', { method: 'POST', read: () => assert.fail('no read for POST') });
+  assert.equal(post.statusCode, 405);
+  assert.equal(post.headers.Allow, 'GET, HEAD');
+});

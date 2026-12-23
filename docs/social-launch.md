@@ -16,12 +16,12 @@ Usar siempre la pantalla más útil para cada publicación y añadir estos pará
 
 | Red | `utm_source` | `utm_medium` | `utm_campaign` |
 | --- | --- | --- | --- |
-| X | `x` | `social` | `apertura_2026` |
-| Instagram | `instagram` | `social` | `apertura_2026` |
+| X | `x` | `social` | `clausura_2027` |
+| Instagram | `instagram` | `social` | `clausura_2027` |
 
 Ejemplo:
 
-`https://ligamx.hectorrlove.com/?tab=Calendario&utm_source=x&utm_medium=social&utm_campaign=apertura_2026`
+`https://ligamx.hectorrlove.com/?tab=Calendario&utm_source=x&utm_medium=social&utm_campaign=clausura_2027`
 
 Firebase Analytics registra automáticamente las visitas y conserva los parámetros UTM para atribuirlas a cada red.
 
