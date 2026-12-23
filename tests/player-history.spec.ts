@@ -198,6 +198,24 @@ test('solo partidos finalizados del equipo y orden de fecha ascendente', () => {
   expect(rows.reduce((sum, row) => sum + row.minutes, 0)).toBe(150);
 });
 
+test('los minutos en tiempo extra usan el cierre a los 120', () => {
+  const fixture = match({
+    lineupLocal: [
+      { number: 9, titular: true, salioDeCambio: true },
+      { number: 10, titular: false },
+      { number: 11, titular: true },
+    ],
+    events: [
+      { ...substitution, minute: 106, period: '2TE' },
+      { ...fulltime, minute: 120, period: '2TE' },
+    ],
+  });
+  const rows = getTeamPlayerAppearances([fixture], fixture.local);
+  expect(rows.get(9)?.[0].minutes).toBe(106);
+  expect(rows.get(10)?.[0].minutes).toBe(14);
+  expect(rows.get(11)?.[0].minutes).toBe(120);
+});
+
 test('fases configuradas, fechas en CDMX y titularidad desconocida', () => {
   expect(
     [1, 20, 21, 22, 99].map(jornada => appearancePhase(match({ jornada }))),

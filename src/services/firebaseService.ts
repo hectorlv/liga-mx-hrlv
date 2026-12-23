@@ -200,3 +200,19 @@ export async function fetchOfficialLineups(matchId: number): Promise<OfficialLin
   );
   return (await read({ matchId })).data;
 }
+
+interface OfficialPlayerProfile {
+  fullName?: string;
+  nationality?: string;
+  birthDate?: string;
+  photo: { mime: string; base64: string } | null;
+}
+
+export async function fetchOfficialPlayerProfile(playerId: number) {
+  const read = httpsCallable<{ playerId: number }, OfficialPlayerProfile>(
+    getFunctions(undefined, 'us-central1'),
+    'importLigaMxPlayerProfile',
+    { timeout: 18_000 },
+  );
+  return (await read({ playerId })).data;
+}

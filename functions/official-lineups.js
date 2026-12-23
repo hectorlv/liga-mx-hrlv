@@ -112,24 +112,52 @@ function parseOfficialLineups(body, match, teams) {
             `No se pudo leer un dorsal y nombre en la lista de ${team.name}.`,
           );
         }
-        lineups[team.side].push({ number, name, titular });
+        const detail = $(row).find('.detalle');
+        const position = cleanText(
+          detail.find('.posicion').first().text(),
+        ).match(/^(Portero|Defensa|Medio|Delantero)\b/i)?.[1];
+        const href = detail.find('h3.nombre a').attr('href') ?? '';
+        const playerId = Number(
+          href.match(
+            /^(?:https:\/\/ligamx\.net)?\/cancha\/jugador\/(\d+)(?:\/|$)/,
+          )?.[1],
+        );
+        lineups[team.side].push({
+          number,
+          name,
+          titular,
+          ...(position && {
+            position:
+              position[0].toUpperCase() + position.slice(1).toLowerCase(),
+          }),
+          ...(Number.isSafeInteger(playerId) && playerId > 0 && { playerId }),
+        });
       }
     }
   }
   return lineups;
 }
 
-async function fetchReport(url, fetchImpl) {
+export async function fetchLeagueResource(url, fetchImpl, image = false) {
   try {
     const response = await fetchImpl(url, {
       redirect: 'error',
-      headers: { accept: 'text/html' },
-      signal: AbortSignal.timeout(8_000),
+      headers: {
+        accept: image ? 'image/jpeg, image/png, image/webp' : 'text/html',
+      },
+      signal: AbortSignal.timeout(image ? 4500 : 8000),
     });
+    const mime = response.headers
+      .get('content-type')
+      ?.split(';')[0]
+      .trim()
+      .toLowerCase();
     if (
       !response.ok ||
       !response.body ||
-      !/^text\/html\b/i.test(response.headers.get('content-type') ?? '')
+      (image
+        ? !['image/jpeg', 'image/png', 'image/webp'].includes(mime)
+        : mime !== 'text/html')
     ) {
       await response.body?.cancel();
       throw new HttpsError(
@@ -142,7 +170,7 @@ async function fetchReport(url, fetchImpl) {
     let length = 0;
     for await (const chunk of response.body) {
       length += chunk.byteLength;
-      if (length > maxReportSize) {
+      if (length > (image ? 5 * 1024 * 1024 : maxReportSize)) {
         throw new HttpsError(
           'failed-precondition',
           'El informe supera el tamaño que admite la importación.',
@@ -150,7 +178,7 @@ async function fetchReport(url, fetchImpl) {
       }
       chunks.push(chunk);
     }
-    return Buffer.concat(chunks, length);
+    return { body: Buffer.concat(chunks, length), mime };
   } catch (error) {
     if (error instanceof HttpsError) throw error;
     throw new HttpsError(
@@ -182,7 +210,7 @@ export async function readOfficialLineups(match, fetchImpl = fetch) {
     JSON.stringify({ idClublocal, idClubvisita }),
   ).toString('base64');
   const reportUrl = `${leagueOrigin}/cancha/informeArbitral/${ligaMxMatchId}/${encodeURIComponent(clubs)}`;
-  const body = await fetchReport(reportUrl, fetchImpl);
+  const { body } = await fetchLeagueResource(reportUrl, fetchImpl);
   const teams = [
     { id: idClublocal, name: local, side: 'local', heading: 'local' },
     {

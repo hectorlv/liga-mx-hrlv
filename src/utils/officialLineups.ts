@@ -6,6 +6,8 @@ export interface OfficialLineupPlayer {
   number: number;
   name: string;
   titular: boolean;
+  playerId?: number;
+  position?: string;
 }
 
 export type OfficialLineups = Record<TeamSide, OfficialLineupPlayer[]>;

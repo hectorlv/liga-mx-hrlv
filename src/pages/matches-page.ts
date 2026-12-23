@@ -22,6 +22,7 @@ import { formatDateDDMMYYYY } from '../utils/dateUtils.js';
 import { getTeamImage } from '../utils/imageUtils.js';
 import {
   getAggregateScoreForSecondLeg,
+  getPlayoffSeriesMatches,
   getPlayoffSeriesResult,
 } from '../utils/functionUtils.js';
 import {
@@ -31,6 +32,7 @@ import {
   lineupsReadyBeforeKickoff,
   resolveMatchStatus,
 } from '../utils/matchStatus.js';
+import { hasFinishedPlayoffLeg } from '../utils/playoffCalculator.js';
 
 export interface MatchFilters {
   team?: string;
@@ -409,20 +411,27 @@ export class MatchesPage extends LitElement {
   private _boundOnDocClick: (() => void) | undefined;
 
   private get championLegend(): string | null {
-    const result = getPlayoffSeriesResult(
+    const { ida, vuelta } = getPlayoffSeriesMatches(
       LIGUILLA.final,
       this.matchesList,
+    );
+    if (
+      !ida ||
+      !vuelta ||
+      !hasFinishedPlayoffLeg(ida) ||
+      !hasFinishedPlayoffLeg(vuelta)
+    )
+      return null;
+
+    const result = getPlayoffSeriesResult(
+      LIGUILLA.final,
+      [ida, vuelta],
       this.table,
     );
 
     if (!result?.winner) return null;
 
-    const finalVuelta = this.matchesList.find(
-      match => match.idMatch === LIGUILLA.final.vuelta.id,
-    );
-    if (!finalVuelta) return null;
-
-    const aggregate = `${result.aggregate[finalVuelta.local]}-${result.aggregate[finalVuelta.visitante]}`;
+    const aggregate = `${result.aggregate[vuelta.local]}-${result.aggregate[vuelta.visitante]}`;
     const penalties = result.penaltyScore
       ? `, penales ${result.penaltyScore.local}-${result.penaltyScore.visitante}`
       : '';

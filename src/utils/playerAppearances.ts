@@ -1,6 +1,10 @@
 import type { Match, PlayerGame, TeamSide } from '../types/index.js';
 import { getCardEvents, getSubstitutionEvents } from './functionUtils.js';
-import { resolveMatchStatus } from './matchStatus.js';
+import {
+  getLatestMatchPhase,
+  isRegulationEndBeforeRecordedExtraTime,
+  resolveMatchStatus,
+} from './matchStatus.js';
 import { formatDate, formatDateDDMMYYYY } from './dateUtils.js';
 import {
   JORNADA_LIGUILLA,
@@ -44,16 +48,22 @@ export function getLineupPlayerMinutes(
     return null;
   }
 
+  const lastPhase = getLatestMatchPhase(match.events);
+  const playedExtraTime = lastPhase && (
+    ['1TE', '2TE', 'PEN'].includes(lastPhase.period) ||
+    isRegulationEndBeforeRecordedExtraTime(match, lastPhase)
+  );
+  const endMinute = playedExtraTime ? 120 : 90;
   const inMinute = entry?.minute ?? 0;
   const outMinute =
     exit || player.salioDeCambio
-      ? (exit?.minute ?? 90)
+      ? (exit?.minute ?? endMinute)
       : (getCardEvents(match.events).find(
           event =>
             event.team === side &&
             event.player === player.number &&
             event.cardType === 'red',
-        )?.minute ?? 90);
+        )?.minute ?? endMinute);
   return outMinute - inMinute;
 }
 

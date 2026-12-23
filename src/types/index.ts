@@ -110,7 +110,16 @@ export interface CardMatchEvent extends BaseMatchEvent {
 export interface PhaseMatchEvent extends BaseMatchEvent {
   type: 'phase';
   minute: number;
-  phase: 'start' | 'halftime' | 'secondHalf' | 'fulltime';
+  phase:
+    | 'start'
+    | 'halftime'
+    | 'secondHalf'
+    | 'regulationEnd'
+    | 'extraTimeFirstHalf'
+    | 'extraTimeHalftime'
+    | 'extraTimeSecondHalf'
+    | 'penalties'
+    | 'fulltime';
 }
 
 export type MatchEvent =

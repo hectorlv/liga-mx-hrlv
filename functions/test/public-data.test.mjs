@@ -52,6 +52,24 @@ test('0–0 no significa finalizado; estados, penales y fecha pendiente', () => 
   assert.equal(data({ 10: match({ jornada: 20 }) }, { jornada: 20, format: 'json' }).fase, 'liguilla');
 });
 
+test('el estado público distingue el cierre a los 90, la prórroga y el cierre definitivo', () => {
+  const regulation = [phase('start'), phase('fulltime')];
+  const extraGoal = { type: 'goal', minute: 93, period: '1TE', sequence: 1 };
+  const legacy = [...regulation, extraGoal];
+  const final = [...legacy, { ...phase('fulltime'), minute: 120, period: '2TE' }];
+  const results = [
+    { events: regulation },
+    { events: legacy },
+    { events: legacy, penaltyLocal: 5, penaltyVisitante: 4 },
+    { events: [...legacy, { ...phase('penalties'), minute: 120, period: '2TE' }] },
+    { events: final },
+  ].map(fields => data({ 169: match(fields) }).partidos[0].estado);
+  assert.deepEqual(results, [
+    'finished', 'live', 'finished', 'live', 'finished',
+  ]);
+  assert.equal(data({ 7: match({ events: legacy }) }).partidos[0].estado, 'finished');
+});
+
 test('tabla idéntica al cálculo de la app: desempates, cancelados, liguilla y provisional', async () => {
   const esbuild = esbuildModule.default || esbuildModule;
   const bundle = await rollup({ input: 'src/utils/tableCalculator.ts', plugins: [esbuild({ tsconfig: 'tsconfig.json' })] });

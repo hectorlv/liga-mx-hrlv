@@ -4,6 +4,7 @@ import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { createFirebaseReader, createPublicDataHandler } from './public-api.js';
 import { createLigaMcpHandler } from './liga-mcp.js';
 import { isLigaMxMatchId, readOfficialLineups } from './official-lineups.js';
+import { readOfficialPlayerProfile } from './official-player.js';
 
 const firebaseApp = initializeApp({
   databaseURL: 'https://ligamx-b16f7-default-rtdb.firebaseio.com',
@@ -36,6 +37,11 @@ export const importLigaMxLineups = onCall(
     if (!snapshot.exists()) throw new HttpsError('not-found', 'No se encontró el partido.');
     return readOfficialLineups(snapshot.val());
   },
+);
+
+export const importLigaMxPlayerProfile = onCall(
+  { region: 'us-central1', timeoutSeconds: 15, maxInstances: 2 },
+  request => readOfficialPlayerProfile(request),
 );
 
 const ALLOWED_ROOTS = new Set([
