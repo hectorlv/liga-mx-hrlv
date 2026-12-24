@@ -185,4 +185,28 @@ if (process.env.CHECK_LIGA_MX_REPORT === '159740') {
   console.log('Informe real 159740: 11 titulares y 10 suplentes de cada equipo, sin escrituras del callable.');
 }
 console.log('Importación: autorización, ID interno, registro inexistente y partido sin ID oficial verificados.');
+const { EDITORIAL_TOURNAMENT } = await import('../generated/public-data.js');
+const rosterTournament = EDITORIAL_TOURNAMENT.id;
+const rosterRequest = {
+  rosterTournament,
+  updates: { '/players/Atlas': [{id:'local',ligaMxPlayerId:42,number:12,name:'Ana'}] },
+  expectedRevisions: { 'players/Atlas': 0 },
+};
+const stamp = getDatabase().ref(`adminRevisions/rosterImports/${rosterTournament}/Atlas`);
+for(const token of [undefined, ordinaryToken]) {
+  assert.equal((await call(rosterRequest,token)).status,403);
+  assert.equal((await call({team:'Atlas'},token,'importLigaMxRoster')).status,403);
+}
+assert.equal((await call({...rosterRequest,rosterTournament:'otro'},idToken)).status,400);
+assert.equal((await call({...rosterRequest,updates:{'/players/Atlas':[]}},idToken)).status,400);
+assert.equal((await stamp.get()).val(),null);
+assert.equal((await call(rosterRequest,idToken)).data.ok,true);
+const timestamp = (await stamp.get()).val();
+assert.ok(Number.isSafeInteger(timestamp));
+assert.equal((await getDatabase().ref('players/Atlas/0/id').get()).val(),'local');
+assert.equal((await call(rosterRequest,idToken)).data.code,'conflict');
+assert.equal((await stamp.get()).val(),timestamp);
+assert.equal((await call({updates:{'/players/Atlas/0/name':'Ana Pérez'},expectedRevisions:{'players/Atlas':1}},idToken)).data.ok,true);
+assert.equal((await stamp.get()).val(),timestamp);
+console.log('Plantillas: permisos, torneo, fecha, edición individual y conflicto verificados.');
 await deleteApp(app);

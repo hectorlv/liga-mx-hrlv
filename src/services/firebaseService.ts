@@ -1,5 +1,6 @@
 import {
   getDatabase,
+  get,
   ref,
   onValue,
   type Unsubscribe,
@@ -13,6 +14,7 @@ import {
   AdminWriteResult,
   Match,
   PlayerTeam,
+  Player,
   U23NationalTeamCallups,
 } from '../types';
 
@@ -184,12 +186,15 @@ export function fetchAdminRevisions(
 export async function saveUpdates(
   updates: FirebaseUpdates,
   revisions: AdminRevisions,
+  rosterTournament?: string,
 ): Promise<AdminWriteResult> {
   const write = httpsCallable<AdminWriteRequest, AdminWriteResult>(
     getFunctions(undefined, 'us-central1'),
     'applyAdminUpdates',
   );
-  return (await write(buildAdminWriteRequest(updates, revisions))).data;
+  const request = buildAdminWriteRequest(updates, revisions);
+  if (rosterTournament) request.rosterTournament = rosterTournament;
+  return (await write(request)).data;
 }
 
 export async function fetchOfficialLineups(matchId: number): Promise<OfficialLineupsResult> {
@@ -215,4 +220,32 @@ export async function fetchOfficialPlayerProfile(playerId: number) {
     { timeout: 18_000 },
   );
   return (await read({ playerId })).data;
+}
+
+export interface RosterEntry {
+  playerId: number;
+  name: string;
+  number: number;
+  position: string;
+}
+
+export async function fetchOfficialRoster(team: string) {
+  const read = httpsCallable<{ team: string }, RosterEntry[]>(
+    getFunctions(undefined, 'us-central1'),
+    'importLigaMxRoster',
+    { timeout: 18_000 },
+  );
+  return (await read({ team })).data;
+}
+
+// Leer primero las revisiones para que una edición durante la consulta
+// provoque un conflicto en applyAdminUpdates.
+export async function readRosterSnapshot() {
+  const db = getDatabase();
+  const revisions = (await get(ref(db, 'adminRevisions/players'))).val() || {};
+  const players = (await get(ref(db, 'players'))).val() || {};
+  return {
+    revisions: { players: revisions } as AdminRevisions,
+    players: snapshotToMap<string, Player[]>(players),
+  };
 }

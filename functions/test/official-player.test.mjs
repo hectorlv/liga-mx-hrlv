@@ -80,3 +80,14 @@ test('acepta etiquetas en línea y fecha en español sin una imagen válida', as
     photo: null,
   });
 });
+
+test('lee el bloque de detalle del scraper cuando faltan etiquetas', async () => {
+  const result = await readOfficialPlayerProfile(request, () =>
+    html(`<section id="infoJugador"><div><div class="detalle col-xs-9">
+      <h1>Ana Pérez</h1><hr><dl><dt></dt><dd>09/02/2001</dd>
+      <dt></dt><dd></dd><dt></dt><dd>Mexicana</dd></dl>
+    </div></div></section>`),
+  );
+  assert.equal(result.birthDate, '2001-02-09');
+  assert.equal(result.nationality, 'Mexicana');
+});

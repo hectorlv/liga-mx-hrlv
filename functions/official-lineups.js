@@ -39,6 +39,10 @@ function clubKey(name) {
     .trim();
 }
 
+export function officialClubId(name) {
+  return clubIds.get(clubKey(name));
+}
+
 function cleanText(text) {
   return text.replace(/\s+/g, ' ').trim();
 }
@@ -143,6 +147,7 @@ export async function fetchLeagueResource(url, fetchImpl, image = false) {
     const response = await fetchImpl(url, {
       redirect: 'error',
       headers: {
+        referer: 'https://www.ligamx.net/',
         accept: image ? 'image/jpeg, image/png, image/webp' : 'text/html',
       },
       signal: AbortSignal.timeout(image ? 4500 : 8000),
@@ -197,8 +202,8 @@ export async function readOfficialLineups(match, fetchImpl = fetch) {
     );
   }
 
-  const idClublocal = clubIds.get(clubKey(local));
-  const idClubvisita = clubIds.get(clubKey(visitante));
+  const idClublocal = officialClubId(local);
+  const idClubvisita = officialClubId(visitante);
   if (!idClublocal || !idClubvisita || idClublocal === idClubvisita) {
     throw new HttpsError(
       'failed-precondition',

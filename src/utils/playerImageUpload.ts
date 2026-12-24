@@ -119,10 +119,22 @@ export async function convertImageBlobToJpeg(blob: Blob): Promise<Blob> {
   });
 }
 
+// Las fotos antiguas se guardaron en la raíz de Storage con su nombre original.
+export async function resolveLegacyPlayerPhoto(source: string): Promise<string> {
+  const fileName = source.split('?')[0].split('/').pop();
+  if (!fileName) return source;
+  try {
+    return await getDownloadURL(ref(getStorage(), fileName));
+  } catch {
+    return source;
+  }
+}
+
 export async function uploadPlayerImage(
   blob: Blob,
   teamKey: string,
   playerNumber: number,
+  refreshToken = true,
 ): Promise<string> {
   validatePlayerImage(blob);
   const storage = getStorage();
@@ -133,7 +145,7 @@ export async function uploadPlayerImage(
 
   const user = getAuth().currentUser;
   if (!user) throw new Error('Debes iniciar sesión como administrador.');
-  await user.getIdToken(true);
+  await user.getIdToken(refreshToken);
 
   await uploadBytes(storageRef, convertedBlob, {
     contentType: 'image/jpeg',

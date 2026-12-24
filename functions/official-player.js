@@ -54,6 +54,9 @@ async function readDetails(id, fetchImpl) {
       node.next('dd, td, span, strong, b').text().trim();
     return text.replace(/\s+/g, ' ').slice(0, 150);
   }
+  const details = $(
+    '#infoJugador > div > div.detalle.col-xs-9 > dl:nth-child(3)',
+  );
   return {
     fullName:
       field(/^Nombre(?: completo)?\s*(?::|$)/i) ||
@@ -61,8 +64,13 @@ async function readDetails(id, fetchImpl) {
         .first()
         .text()
         .trim(),
-    nationality: field(/^Nacionalidad\s*(?::|$)/i),
-    birthDate: birthDate(field(/^(?:Fecha de )?Nacimiento\s*(?::|$)/i)),
+    nationality:
+      field(/^Nacionalidad\s*(?::|$)/i) ||
+      details.find('dd:nth-child(6)').text().trim(),
+    birthDate: birthDate(
+      field(/^(?:Fecha de )?Nacimiento\s*(?::|$)/i) ||
+        details.find('dd:nth-child(2)').text().trim(),
+    ),
   };
 }
 

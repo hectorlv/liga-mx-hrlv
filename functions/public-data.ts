@@ -6,6 +6,8 @@ import { PublicDataError, publicMetadata, publicMatch, validDate } from './publi
 import { publicTable } from './table-data.js';
 export { PublicDataError } from './public-data-common.js';
 
+export { EDITORIAL_TOURNAMENT } from '../src/utils/tournamentRules.js';
+
 export type PublicRoute = { format: 'json' | 'html'; jornada?: number };
 
 export function parsePublicRoute(path: string): PublicRoute {
