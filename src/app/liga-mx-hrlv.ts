@@ -547,6 +547,7 @@ export class LigaMxHrlv extends LitElement {
   private readonly app: FirebaseApp;
   private analytics?: Analytics;
   private analyticsAuthReady = false;
+  private trackedPageLocation: string | null = null;
   private trackedPublicView: string | null = null;
 
   @property({ attribute: false }) auth: Auth;
@@ -1162,11 +1163,18 @@ export class LigaMxHrlv extends LitElement {
   private _trackPageView() {
     if (!this.analytics) return;
 
+    const { origin, pathname, search } = window.location;
+    const pagePath = pathname + search;
+    const pageLocation = origin + pagePath;
+    // Auth and data initialization can resynchronize the same route. Count
+    // only a transition to a different page, retaining the full UTM query.
+    if (this.trackedPageLocation === pageLocation) return;
     logEvent(this.analytics, 'page_view', {
-      page_location: window.location.href,
-      page_path: `${window.location.pathname}${window.location.search}`,
+      page_location: pageLocation,
+      page_path: pagePath,
       page_title: document.title,
     });
+    this.trackedPageLocation = pageLocation;
   }
 
   // Count visible destinations, not data refreshes or arbitrary URL changes.
@@ -1279,6 +1287,7 @@ export class LigaMxHrlv extends LitElement {
       `${url.pathname}${url.search}${url.hash}`,
     );
     this._syncDocumentTitle();
+    this._trackPageView();
   }
 
   private _calendarFiltersFromUrl(): MatchFilters {
