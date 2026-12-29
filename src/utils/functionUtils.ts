@@ -69,6 +69,10 @@ function hasPenaltyScore(match: Match): boolean {
   );
 }
 
+export function hasDecisivePenaltyScore(match: Match): boolean {
+  return hasPenaltyScore(match) && match.penaltyLocal !== match.penaltyVisitante;
+}
+
 function isFinalSeries(series: PlayoffSeriesConfig): boolean {
   return (
     series.ida.id === LIGUILLA.final.ida.id &&
@@ -167,10 +171,7 @@ export function getPlayoffSeriesResult(
     winner = vuelta.visitante;
   } else if (isFinalSeries(series)) {
     requiresExtraTimeOrPenalties = true;
-    if (
-      hasPenaltyScore(vuelta) &&
-      vuelta.penaltyLocal !== vuelta.penaltyVisitante
-    ) {
+    if (hasDecisivePenaltyScore(vuelta)) {
       penaltyScore = {
         local: vuelta.penaltyLocal || 0,
         visitante: vuelta.penaltyVisitante || 0,
@@ -241,7 +242,9 @@ export function getPeriodWeight(period: MatchPeriod): number {
   }
 }
 
-export function sortMatchEvents(events: MatchEvent[]): MatchEvent[] {
+export function sortMatchEvents<Event extends MatchEvent>(
+  events: Event[],
+): Event[] {
   return [...events].sort((a, b) => {
     const periodDiff = getPeriodWeight(a.period) - getPeriodWeight(b.period);
     if (periodDiff !== 0) return periodDiff;
@@ -356,7 +359,7 @@ export function buildSubstitutionEvent(data: {
 
 export function buildPhaseEvent(data: {
   id: string;
-  phase: 'start' | 'halftime' | 'secondHalf' | 'fulltime';
+  phase: PhaseMatchEvent['phase'];
   minute: number;
   addedTime?: number;
   period?: MatchPeriod;

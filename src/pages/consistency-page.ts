@@ -1,10 +1,11 @@
 import '@material/web/icon/icon.js';
 import { css, html, LitElement } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 import styles from '../styles/liga-mx-hrlv-styles.js';
 import { Match, PlayerTeam } from '../types/index.js';
 import {
   analyzeConsistency,
+  rosterProgress,
   ConsistencyIssue,
   ConsistencyIssueKind,
 } from '../utils/consistencyChecker.js';
@@ -12,6 +13,10 @@ import { EDITORIAL_TOURNAMENT } from '../utils/tournamentRules.js';
 
 const ISSUE_META: Record<ConsistencyIssueKind, { icon: string; label: string }> = {
   'invalid-schedule': { icon: 'event_busy', label: 'Calendario' },
+  'missing-lineup': { icon: 'groups', label: 'Alineación' },
+  'invalid-official-id': { icon: 'link', label: 'ID Liga MX' },
+  'duplicate-official-id': { icon: 'link', label: 'ID Liga MX' },
+  'duplicate-lineup-jersey': { icon: 'confirmation_number', label: 'Alineación' },
   'too-many-starters': { icon: 'groups', label: 'Alineación' },
   'duplicate-jersey': { icon: 'confirmation_number', label: 'Plantilla' },
   'score-event-mismatch': { icon: 'scoreboard', label: 'Marcador' },
@@ -29,6 +34,13 @@ export class ConsistencyPage extends LitElement {
       .intro { max-width: 660px; color: #475569; line-height: 1.6; }
       .rule-note { display: grid; grid-template-columns: auto 1fr; gap: 12px; margin: 24px 0; padding: 16px; border-left: 4px solid var(--md-sys-color-primary); border-radius: 0 12px 12px 0; background: var(--md-sys-color-surface-container); color: #334155; }
       .rule-note md-icon { color: var(--md-sys-color-primary); }
+      .rosters { margin: 24px 0; padding: 20px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 14px; background: var(--md-sys-color-surface); }
+      .rosters h2 { margin: 0; }
+      .rosters p { color: var(--md-sys-color-on-surface-variant); line-height: 1.5; }
+      .roster-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; padding: 0; list-style: none; }
+      .roster-grid a { display: flex; justify-content: space-between; gap: 10px; padding: 10px; border-radius: 8px; color: var(--md-sys-color-on-surface); background: var(--md-sys-color-surface-container); text-decoration: none; }
+      .roster-grid a:hover, .roster-grid a:focus-visible { text-decoration: underline; }
+      .roster-grid span:last-child { font-weight: 700; white-space: nowrap; }
       .summary { display: flex; align-items: baseline; gap: 12px; margin: 28px 0 14px; }
       .summary strong { color: var(--md-sys-color-primary); font-size: 2rem; letter-spacing: -.06em; }
       .summary span { color: #475569; font-weight: 700; }
@@ -49,9 +61,24 @@ export class ConsistencyPage extends LitElement {
 
   @property({ type: Array }) matchesList: Match[] = [];
   @property({ attribute: false }) players: PlayerTeam = new Map();
+  @property({ type: Array }) teams: string[] = [];
+  @state() private now = new Date();
+  private timer?: ReturnType<typeof setInterval>;
+
+  override connectedCallback() {
+    super.connectedCallback();
+    this.now = new Date();
+    this.timer = setInterval(() => { this.now = new Date(); }, 60_000);
+  }
+
+  override disconnectedCallback() {
+    if (this.timer !== undefined) clearInterval(this.timer);
+    super.disconnectedCallback();
+  }
 
   override render() {
-    const issues = analyzeConsistency(this.matchesList, this.players);
+    const issues = analyzeConsistency(this.matchesList, this.players, this.now);
+    const progress = rosterProgress(this.teams, this.players);
     return html`
       <main>
         <p class="eyebrow">Administración · Solo lectura</p>
@@ -61,6 +88,16 @@ export class ConsistencyPage extends LitElement {
           <md-icon aria-hidden="true">verified_user</md-icon>
           <span><strong>${EDITORIAL_TOURNAMENT.label}.</strong> ${EDITORIAL_TOURNAMENT.regularSeason.jornadas} jornadas, ${EDITORIAL_TOURNAMENT.postseason.directQualificationSpots} plazas directas y sin Play-in. Reglas editoriales, no certificación externa.</span>
         </aside>
+        <section class="rosters" aria-label="Carga de plantillas">
+          <h2>Plantillas registradas</h2>
+          ${progress.total ? html`
+            <p aria-live="polite"><strong>${progress.loaded} de ${progress.total} equipos cargados</strong> · ${progress.total - progress.loaded} sin plantilla activa.</p>
+            <ul class="roster-grid">
+              ${progress.rows.map(row => html`<li><a href=${row.href}><span>${row.team}</span><span>${row.count ? `${row.count} jugadores` : 'Pendiente'}</span></a></li>`)}
+            </ul>` : html`<p>Esperando la lista de equipos.</p>`}
+          <p>Un equipo cuenta como cargado si tiene al menos un jugador activo; no certifica que su plantilla esté completa.</p>
+        </section>
+        <p class="intro">Se avisa de alineaciones incompletas desde una hora antes del inicio y hasta tres horas después de la hora programada, o si el partido está en curso o finalizado.</p>
         <div class="summary" aria-live="polite"><strong>${issues.length}</strong><span>${issues.length === 1 ? 'hallazgo para revisar' : 'hallazgos para revisar'}</span></div>
         ${issues.length ? html`<section class="issues" aria-label="Hallazgos de consistencia">${issues.map(issue => this._renderIssue(issue))}</section>` : html`
           <section class="clear" aria-label="Sin hallazgos">

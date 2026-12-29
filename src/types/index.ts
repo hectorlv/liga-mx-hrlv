@@ -50,6 +50,7 @@ export interface TableEntry {
 export interface Player {
   /** Identidad estable del futbolista, independiente de dorsal o equipo. */
   id?: string;
+  ligaMxPlayerId?: number;
   birthDate: string | Date;
   fullName: string;
   /** Conserva los datos y estadísticas previos a un traslado. */
@@ -110,7 +111,16 @@ export interface CardMatchEvent extends BaseMatchEvent {
 export interface PhaseMatchEvent extends BaseMatchEvent {
   type: 'phase';
   minute: number;
-  phase: 'start' | 'halftime' | 'secondHalf' | 'fulltime';
+  phase:
+    | 'start'
+    | 'halftime'
+    | 'secondHalf'
+    | 'regulationEnd'
+    | 'extraTimeFirstHalf'
+    | 'extraTimeHalftime'
+    | 'extraTimeSecondHalf'
+    | 'penalties'
+    | 'fulltime';
 }
 
 export type MatchEvent =
@@ -121,6 +131,7 @@ export type FirebaseUpdates = Record<string, unknown>;
 export type AdminWriteState = 'idle' | 'saving' | 'conflict' | 'error';
 
 export interface AdminWriteRequest {
+  rosterTournament?: string;
   updates: FirebaseUpdates;
   expectedRevisions: Record<string, number>;
 }

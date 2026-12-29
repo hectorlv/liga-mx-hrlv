@@ -63,7 +63,7 @@ export type TournamentQuery =
 const CRITERION =
   'Solo partidos finalizados con marcador completo; cifras individuales según eventos y alineaciones registrados. No se cuentan goles ni asistencias de tandas de penales. Los autogoles no se suman al goleador ni al asistidor.';
 const MINUTES_CRITERION =
-  'Misma convención de la app: participaciones registradas y minutos por cambios o expulsión, con base de 90 minutos; sin tiempo añadido ni prórroga. Si falta el minuto del cambio se usa la estimación de la app (entrada 0, salida 90).';
+  'Misma convención de la app: participaciones registradas y minutos por cambios o expulsión, con base de 90 minutos o 120 si hay prórroga registrada. No se incluye el tiempo añadido. Si falta el minuto del cambio, la entrada se estima en 0 y la salida al final del partido.';
 const emptyCounters = () => ({
   goles: 0,
   autogoles: 0,

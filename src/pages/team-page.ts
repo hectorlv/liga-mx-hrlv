@@ -1258,9 +1258,10 @@ export class TeamPage extends LitElement {
     }
 
     // Buscamos al jugador original en el array global
+    const original = sourcePlayers.find(player => player.number === this.editingPlayer?.number);
     const updatedPlayer: Player = {
-      id: this.players.find(player => player.number === this.editingPlayer?.number)
-        ?.id ?? crypto.randomUUID(),
+      ...original,
+      id: original?.id ?? crypto.randomUUID(),
       number: destinationNumber,
       name,
       position,

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from 'playwright/test';
 import type { Match, MatchEvent, PhaseMatchEvent } from '../src/types/index.js';
+import { LIGUILLA } from '../src/utils/constants.js';
 
 const phase = (
   name: PhaseMatchEvent['phase'],
@@ -78,21 +79,28 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-async function mountDetail(page: Page, fixture: Match, isAdmin = false) {
+async function mountDetail(
+  page: Page,
+  fixture: Match,
+  isAdmin = false,
+  matchesList: Match[] = [],
+) {
   await page.goto('/');
   await page.waitForFunction(() => customElements.get('match-detail-page'));
   await page.evaluate(
-    async ({ fixture, isAdmin }) => {
+    async ({ fixture, isAdmin, matchesList }) => {
       document.querySelector('liga-mx-hrlv')?.remove();
       const component = document.createElement(
         'match-detail-page',
       ) as HTMLElement & {
         match: Match;
+        matchesList: Match[];
         isAdmin: boolean;
         stadiums: string[];
         updateComplete: Promise<unknown>;
       };
       component.match = { ...fixture, fecha: new Date(fixture.fecha) };
+      component.matchesList = matchesList;
       component.isAdmin = isAdmin;
       component.stadiums = [fixture.estadio];
       component.addEventListener('edit-match', async event => {
@@ -114,12 +122,12 @@ async function mountDetail(page: Page, fixture: Match, isAdmin = false) {
         }
         component.match = { ...component.match, ...fields };
         await component.updateComplete;
-        detail.onResult?.({ ok: true, revisions: { '/matches/1': 1 } });
+        detail.onResult?.({ ok: true, revisions: { [`/matches/${fixture.idMatch}`]: 1 } });
       });
       document.body.replaceChildren(component);
       await component.updateComplete;
     },
-    { fixture, isAdmin },
+    { fixture, isAdmin, matchesList },
   );
 }
 
@@ -242,6 +250,96 @@ test('finalizar oculta el minuto y deshacer recupera la última acción', async 
     .getByRole('button', { name: 'Deshacer fin del partido', exact: true })
     .click();
   await expect(progress).toHaveText('Último evento: 46′');
+});
+
+test('corrige el cierre al 90 y registra las fases de la prórroga sin perder las acciones', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const legacyEnd = { ...phase('fulltime', 90, '2T'), addedTime: 4 };
+  const extraSub: MatchEvent = { ...substitution, minute: 91, addedTime: 0, period: '1TE' };
+  const extraGoal: MatchEvent = { ...goal, minute: 93, addedTime: 0, period: '1TE' };
+  const final = match([extraGoal, start, legacyEnd, halftime, extraSub, secondHalf], {
+    idMatch: LIGUILLA.final.vuelta.id,
+  });
+  const ida = match([legacyEnd], {
+    idMatch: LIGUILLA.final.ida.id,
+    local: final.visitante,
+    visitante: final.local,
+    golLocal: 1,
+    golVisitante: 1,
+  });
+  await mountDetail(page, final, true, [ida]);
+
+  const status = page.locator('.score-center').getByRole('status');
+  const action = (name: string) => page.getByRole('button', { name, exact: true });
+  const added = page.locator('.action-buttons').getByRole('spinbutton', { name: 'Minutos agregados' });
+  const timeline = page.locator('events-timeline');
+  await expect(status).toHaveText('Primer tiempo extra · Último evento: 93′');
+  await expect(timeline).toContainText("90+4' - Fin del tiempo reglamentario");
+  await action('Pasar a tiempos extra').click();
+  await expect(status).toHaveText('Fin del tiempo reglamentario');
+  await expect(page.locator('.score-numbers')).toHaveText('1 - 0');
+  await action('Iniciar primer tiempo extra').click();
+  await expect(status).toHaveText('Primer tiempo extra · Último evento: 93′');
+  await expect(timeline.locator('.event-item').nth(4)).toContainText('Inicio del primer tiempo extra');
+  await expect(timeline.locator('.event-item').nth(5)).toContainText('Cambio');
+  await added.fill('2');
+  await action('Guardar descanso de tiempo extra').click();
+  await expect(status).toHaveText('Descanso de tiempo extra');
+  await expect(timeline).toContainText("105+2' - Descanso de tiempo extra");
+  await action('Iniciar segundo tiempo extra').click();
+  await expect(status).toHaveText('Segundo tiempo extra');
+  await added.fill('3');
+  await action('Finalizar tras tiempos extra').click();
+  await expect(status).toHaveText('Finalizado');
+  await expect(timeline).toContainText("120+3' - Fin del partido");
+
+  page.once('dialog', dialog => dialog.accept());
+  await action('Deshacer fin del partido').click();
+  await expect(status).toHaveText('Segundo tiempo extra');
+  const remaining = await page.locator('match-detail-page').evaluate(
+    element => (element as HTMLElement & { match: Match }).match.events,
+  );
+  expect(remaining).toEqual(expect.arrayContaining([extraGoal, extraSub, {
+    ...legacyEnd,
+    phase: 'regulationEnd',
+  }]));
+});
+
+test('la final empatada sigue en juego hasta guardar el resultado de la tanda', async ({ page }) => {
+  const final = match([start, halftime, secondHalf], {
+    idMatch: LIGUILLA.final.vuelta.id,
+    golLocal: 1,
+    golVisitante: 1,
+  });
+  const ida = match([phase('fulltime', 90, '2T')], {
+    idMatch: LIGUILLA.final.ida.id,
+    local: final.visitante,
+    visitante: final.local,
+    golLocal: 0,
+    golVisitante: 0,
+  });
+  await mountDetail(page, final, true, [ida]);
+
+  const status = page.locator('.score-center').getByRole('status');
+  const action = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(action('Guardar tiempo completo')).toHaveCount(0);
+  await action('Pasar a tiempos extra').click();
+  await action('Iniciar primer tiempo extra').click();
+  await action('Guardar descanso de tiempo extra').click();
+  await action('Iniciar segundo tiempo extra').click();
+  await expect(action('Finalizar tras tiempos extra')).toHaveCount(0);
+  await action('Pasar a penales').click();
+  await expect(status).toHaveText('Tanda de penales');
+  await expect(action('Finalizar después de penales')).toHaveCount(0);
+  await page.getByTitle('Editar información', { exact: true }).click();
+  await page.getByRole('spinbutton', { name: 'Penales local' }).fill('5');
+  await page.getByRole('spinbutton', { name: 'Penales visitante' }).fill('4');
+  await page.getByTitle('Guardar', { exact: true }).click();
+  await expect(status).toHaveText('Tanda de penales');
+  await action('Finalizar después de penales').click();
+  await expect(status).toHaveText('Finalizado');
+  await expect(page.locator('.score-numbers')).toHaveText('1 - 1');
+  await expect(page.locator('.score-center')).toContainText('Penales 5 - 4');
 });
 
 test('muestra En juego o Descanso sin acciones y respeta los estados editoriales', async ({

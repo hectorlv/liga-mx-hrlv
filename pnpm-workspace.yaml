@@ -15,6 +15,12 @@ overrides:
   "brace-expansion@>=2 <3": "^2.1.7"
   css-what@>=2.0.0 <8.1.0: ^8.1.0
   protobufjs@<=7.6.5: ^7.6.6
+  domutils@>=1.0.0 <=4.0.2: ^4.1.0
+  hono@<4.13.26: ^4.13.26
+  koa@<=3.3.0: ^3.3.1
+  parse5@>=7.0.0 <8.1.1: ^8.1.1
+  semver@>=6.0.0 <6.3.2: ^6.3.2
+  semver@>=7.0.0 <7.8.6: ^7.8.6
 
 allowBuilds:
   "@firebase/util": false
@@ -28,3 +34,15 @@ minimumReleaseAgeExclude:
   - playwright-core@1.62.0
   - playwright@1.62.0
   - eslint-plugin-lit@2.4.0
+  - "@typescript-eslint/eslint-plugin@8.79.0"
+  - "@typescript-eslint/parser@8.79.0"
+  - "@typescript-eslint/project-service@8.79.0"
+  - "@typescript-eslint/scope-manager@8.79.0"
+  - "@typescript-eslint/tsconfig-utils@8.79.0"
+  - "@typescript-eslint/type-utils@8.79.0"
+  - "@typescript-eslint/types@8.79.0"
+  - "@typescript-eslint/typescript-estree@8.79.0"
+  - "@typescript-eslint/utils@8.79.0"
+  - "@typescript-eslint/visitor-keys@8.79.0"
+  - rimraf@6.1.7
+  - typescript-eslint@8.79.0

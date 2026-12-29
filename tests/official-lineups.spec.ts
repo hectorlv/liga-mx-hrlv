@@ -34,6 +34,8 @@ function reportFixture(conflict: boolean): OfficialLineupsResult {
           : fixtureName(number, side).toUpperCase(),
       number,
       titular: number <= 11,
+      playerId: 100 * side + number,
+      position: 'Defensa',
     }));
   return {
     match: { ligaMxMatchId: officialId, local: teams[0], visitante: teams[1] },
@@ -137,6 +139,12 @@ async function openMatch(
               json: { result: reportFixture(conflict) },
             },
       );
+    }
+    if (url.pathname.endsWith('/importLigaMxPlayerProfile')) {
+      return route.fulfill({
+        headers: reply,
+        json: { result: { photo: null } },
+      });
     }
     if (url.pathname.endsWith('/applyAdminUpdates')) {
       if (route.request().method() === 'OPTIONS')
@@ -345,16 +353,17 @@ test('resuelve desacuerdos, da de alta un suplente y publica ambos equipos con e
   await expect(registration.getByLabel('Nombre corto')).toHaveValue(
     'JUGADOR DE PRUEBA LOCAL 13',
   );
-  await expect(registration.getByLabel('Nombre Completo')).toHaveValue(
-    'JUGADOR DE PRUEBA LOCAL 13',
-  );
+  await expect(registration.getByLabel('Nombre Completo')).toHaveValue('');
+  await expect(registration.getByText(/No se pudo obtener/)).toBeVisible();
   await registration.getByRole('button', { name: 'Cancelar' }).click();
   await expect(row.getByRole('button', { name: 'Dar de alta' })).toBeVisible();
   expect(writes).toEqual([]);
 
   await row.getByRole('button', { name: 'Dar de alta' }).click();
-  await registration.getByRole('combobox', { name: 'Posición' }).click();
-  await registration.getByRole('option', { name: 'Defensa' }).click();
+  await expect(registration.locator('#newPlayerPosition')).toHaveJSProperty(
+    'value',
+    'Defensa',
+  );
   await registration.getByRole('button', { name: 'Guardar' }).click();
   await expect(row.getByText(/Vinculado a .*#13/)).toBeVisible();
   expect(writes).toHaveLength(1);
@@ -422,4 +431,144 @@ test('promueve un suplente importado desde el editor manual de alineaciones', as
     ],
     [`${matchPath}/lineupVisitor`]: original,
   });
+});
+
+test('consulta al dar de alta, respeta ediciones y guarda los datos tras reintentar', async ({
+  page,
+}) => {
+  const { card, writes } = await openMatch(page, {
+    admin: true,
+    missing: true,
+  });
+  const calls: unknown[] = [];
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  await page.route('**/importLigaMxPlayerProfile', async route => {
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+    };
+    if (route.request().method() === 'OPTIONS')
+      return route.fulfill({ headers });
+    const index = calls.length;
+    calls.push(route.request().postDataJSON());
+    await gates[index].promise;
+    const photo = {
+      mime: 'image/png',
+      base64:
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    };
+    await route.fulfill({
+      headers,
+      json: {
+        result:
+          index === 0
+            ? { photo }
+            : {
+                photo,
+                fullName: 'Nombre oficial',
+                birthDate: '2001-02-09',
+                nationality: 'Mexicana',
+              },
+      },
+    });
+  });
+  await card.getByRole('button', { name: 'Importar alineaciones' }).click();
+  const add = card.getByRole('button', { name: 'Dar de alta' });
+  await expect(add).toBeVisible();
+  expect(calls).toEqual([]);
+  await add.click();
+  const dialog = card.locator('player-registration-dialog');
+  const save = dialog.getByRole('button', { name: 'Guardar', exact: true });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel('Nombre Completo').fill('Mi edición');
+  gates[0].resolve();
+  await expect(dialog.locator('.image-preview')).toBeVisible();
+  await expect(save).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Quitar imagen' }).click();
+  await dialog.getByRole('button', { name: 'Reintentar' }).click();
+  await expect(save).toBeDisabled();
+  gates[1].resolve();
+  await expect(save).toBeEnabled();
+  await expect(dialog.getByLabel('Nombre Completo')).toHaveValue('Mi edición');
+  await expect(dialog.getByLabel('Nacimiento')).toHaveValue('2001-02-09');
+  await expect(dialog.locator('.image-preview')).toHaveCount(0);
+  expect(calls).toEqual([
+    { data: { playerId: 13 } },
+    { data: { playerId: 13 } },
+  ]);
+  expect(writes).toEqual([]);
+  await save.click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].updates['/players/Monterrey']).toContainEqual(
+    expect.objectContaining({
+      number: 13,
+      fullName: 'Mi edición',
+      nationality: 'Mexicana',
+      birthDate: '09/02/2001',
+      imgSrc: '',
+    }),
+  );
+});
+
+test('descarta una ficha tardía al cancelar y desbloquea Guardar tras un error', async ({
+  page,
+}) => {
+  const { card, writes } = await openMatch(page, {
+    admin: true,
+    missing: true,
+  });
+  const pending = Promise.withResolvers<void>();
+  let calls = 0;
+  await page.route('**/importLigaMxPlayerProfile', async route => {
+    const headers = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+    };
+    if (route.request().method() === 'OPTIONS')
+      return route.fulfill({ headers });
+    calls++;
+    if (calls === 1) {
+      await pending.promise;
+      return route.fulfill({
+        headers,
+        json: { result: { fullName: 'Respuesta anterior', photo: null } },
+      });
+    }
+    if (calls === 2)
+      return route.fulfill({
+        headers,
+        status: 504,
+        json: {
+          error: { status: 'DEADLINE_EXCEEDED', message: 'Tiempo agotado' },
+        },
+      });
+    return route.fulfill({
+      headers,
+      json: { result: { fullName: 'Nombre recuperado', photo: null } },
+    });
+  });
+  await card.getByRole('button', { name: 'Importar alineaciones' }).click();
+  const add = card.getByRole('button', { name: 'Dar de alta' });
+  await add.click();
+  const dialog = card.locator('player-registration-dialog');
+  await expect.poll(() => calls).toBe(1);
+  await dialog.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeHidden();
+  await add.click();
+  await expect(dialog.getByText(/No se pudo consultar Liga MX/)).toBeVisible();
+  await expect(
+    dialog.getByRole('button', { name: 'Guardar', exact: true }),
+  ).toBeEnabled();
+  const received = page.waitForResponse(
+    r =>
+      r.url().endsWith('importLigaMxPlayerProfile') &&
+      r.request().method() === 'POST',
+  );
+  pending.resolve();
+  await (await received).finished();
+  await dialog.getByRole('button', { name: 'Reintentar' }).click();
+  await expect(dialog.getByLabel('Nombre Completo')).toHaveValue(
+    'Nombre recuperado',
+  );
+  expect(writes).toEqual([]);
 });

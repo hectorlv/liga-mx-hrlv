@@ -1,9 +1,12 @@
+import { EDITORIAL_TOURNAMENT } from './generated/public-data.js';
 import { initializeApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { createFirebaseReader, createPublicDataHandler } from './public-api.js';
 import { createLigaMcpHandler } from './liga-mcp.js';
 import { isLigaMxMatchId, readOfficialLineups } from './official-lineups.js';
+import { readOfficialRoster } from './official-roster.js';
+import { readOfficialPlayerProfile } from './official-player.js';
 
 const firebaseApp = initializeApp({
   databaseURL: 'https://ligamx-b16f7-default-rtdb.firebaseio.com',
@@ -36,6 +39,16 @@ export const importLigaMxLineups = onCall(
     if (!snapshot.exists()) throw new HttpsError('not-found', 'No se encontró el partido.');
     return readOfficialLineups(snapshot.val());
   },
+);
+
+export const importLigaMxRoster = onCall(
+  { region: 'us-central1', timeoutSeconds: 15, maxInstances: 2 },
+  request => readOfficialRoster(request),
+);
+
+export const importLigaMxPlayerProfile = onCall(
+  { region: 'us-central1', timeoutSeconds: 15, maxInstances: 2 },
+  request => readOfficialPlayerProfile(request),
 );
 
 const ALLOWED_ROOTS = new Set([
@@ -140,6 +153,12 @@ export const applyAdminUpdates = onCall(
       throw new HttpsError('permission-denied', 'Se requiere permiso administrativo.');
 
     const { updates, expectedRevisions, resources } = validateRequest(request.data);
+    const { rosterTournament } = request.data;
+    if (rosterTournament !== undefined && (
+      rosterTournament !== EDITORIAL_TOURNAMENT.id ||
+      Object.entries(updates).some(([path, players]) =>
+        !/^\/players\/[^/]+$/.test(path) || !Array.isArray(players) || !players.length)
+    )) throw new HttpsError('invalid-argument', 'Importación de plantillas no válida.');
     let conflict = null;
     const result = await database.ref().transaction(current => {
       const root =
@@ -179,6 +198,12 @@ export const applyAdminUpdates = onCall(
       resources.forEach(resource =>
         setAtPath(root, `/adminRevisions/${resource}`, actual[resource] + 1),
       );
+      if (rosterTournament) {
+        for (const resource of resources) {
+          const team = resource.slice('players/'.length);
+          setAtPath(root, `/adminRevisions/rosterImports/${rosterTournament}/${team}`, Date.now());
+        }
+      }
       return root;
     });
 

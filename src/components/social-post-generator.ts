@@ -11,6 +11,10 @@ import * as teamImages from '../assets/images/index.js';
 import { Match, PlayerTeam, TableEntry } from '../types/index.js';
 import { LOGOS } from '../utils/constants.js';
 import {
+  EDITORIAL_TOURNAMENT,
+  REGULAR_SEASON_LAST_JORNADA,
+} from '../utils/tournamentRules.js';
+import {
   DEFAULT_SOCIAL_PRESENTATION,
   SOCIAL_COLORS,
   SOCIAL_CONFIG,
@@ -19,6 +23,7 @@ import {
 } from '../social/social-config.js';
 import {
   buildRenderResult,
+  buildSocialBioUrl,
   buildSocialCopy,
   buildTrackingUrl,
   buildXThreadCopy,
@@ -28,7 +33,7 @@ import {
   formatMatchCount,
   formatSocialDate,
   formatSocialRound,
-  formatKickoff,
+  formatGraphicKickoff,
   groupMatchesByDay,
   latestPlayedJornada,
   resolveMatchStatus,
@@ -745,7 +750,26 @@ export class SocialPostGenerator extends LitElement {
                     }
                   `
             }
-            <label for="tracking-link">Enlace de seguimiento</label>
+            ${
+              this.platform === 'instagram'
+                ? html`
+                    <label for="bio-link">Enlace permanente de la bio</label>
+                    <input
+                      id="bio-link"
+                      readonly
+                      .value=${buildSocialBioUrl()}
+                    />
+                    <md-outlined-button
+                      @click=${() => this._copy(buildSocialBioUrl(), 'Enlace de bio copiado.')}
+                    >
+                      <md-icon slot="icon">link</md-icon>Copiar enlace de bio
+                    </md-outlined-button>
+                  `
+                : ''
+            }
+            <label for="tracking-link"
+              >${this.platform === 'instagram' ? 'Enlace de seguimiento (Stories)' : 'Enlace de seguimiento'}</label
+            >
             <input
               id="tracking-link"
               readonly
@@ -777,7 +801,11 @@ export class SocialPostGenerator extends LitElement {
       players: this.players,
       jornada:
         this.template === 'standings'
-          ? latestPlayedJornada(this.matchesList)
+          ? latestPlayedJornada(
+              this.matchesList.filter(
+                match => match.jornada <= REGULAR_SEASON_LAST_JORNADA,
+              ),
+            )
           : this.jornada,
       dateKey: DAY_TEMPLATES.has(this.template)
         ? this.dateSelection
@@ -1011,6 +1039,7 @@ export class SocialPostGenerator extends LitElement {
         subtitle.toLocaleUpperCase(SOCIAL_CONFIG.locale),
         safeInset + 30,
         158,
+        680,
       );
     }
     const logo = await this._loadImage(SOCIAL_CONFIG.logoPath);
@@ -1023,6 +1052,23 @@ export class SocialPostGenerator extends LitElement {
       width - safeInset - 66,
       107,
     );
+    const tournament = EDITORIAL_TOURNAMENT.label.toLocaleUpperCase(
+      SOCIAL_CONFIG.locale,
+    );
+    context.font = '800 19px system-ui, sans-serif';
+    const badgeWidth = context.measureText(tournament).width + 34;
+    context.fillStyle = SOCIAL_COLORS.primary;
+    this._roundedRect(
+      context,
+      width - safeInset - badgeWidth,
+      136,
+      badgeWidth,
+      36,
+      8,
+    );
+    context.fill();
+    context.fillStyle = SOCIAL_COLORS.backgroundStrong;
+    context.fillText(tournament, width - safeInset - 17, 160);
     context.textAlign = 'left';
   }
 
@@ -1042,9 +1088,11 @@ export class SocialPostGenerator extends LitElement {
     const isDaily = DAY_TEMPLATES.has(input.template);
     const isResults =
       input.template !== 'round-preview' && input.template !== 'day-preview';
-    const subtitle = input.dateKey
+    const round = formatSocialRound(input.jornada);
+    const contextLabel = input.dateKey
       ? formatSocialDate(`${input.dateKey}T12:00:00`)
-      : `${formatSocialRound(input.jornada)} · ${formatMatchCount(matches.length)}`;
+      : formatMatchCount(matches.length);
+    const subtitle = `${round} · ${contextLabel}${isResults ? '' : ' · HORA CDMX'}`;
     let headerTitle: string;
     if (isResults) {
       headerTitle =
@@ -1113,7 +1161,7 @@ export class SocialPostGenerator extends LitElement {
     context.fillStyle = SOCIAL_COLORS.text;
     context.font = '700 24px system-ui, sans-serif';
     context.fillText(
-      `${formatSocialDate(match.fecha)} · ${formatKickoff(match.hora)}`,
+      `${formatSocialDate(match.fecha)} · ${formatGraphicKickoff(match.hora)} h CDMX`,
       540,
       431,
       940,
@@ -1395,7 +1443,7 @@ export class SocialPostGenerator extends LitElement {
     const logoSize = isDaily
       ? Math.min(100, height * 0.42)
       : Math.min(54, height * 0.56);
-    const centerY = y + height / 2;
+    const centerY = y + height / 2 - (isDaily && !isResults ? 15 : 0);
     const leftLogoX = x + 25;
     const rightLogoX = x + width - 25 - logoSize;
 
@@ -1413,6 +1461,19 @@ export class SocialPostGenerator extends LitElement {
       rightLogoX,
       centerY,
     });
+
+    if (isDaily && !isResults) {
+      context.fillStyle = SOCIAL_COLORS.muted;
+      context.font = '600 21px system-ui, sans-serif';
+      context.textAlign = 'center';
+      context.fillText(
+        match.estadio?.trim() || 'Estadio pendiente',
+        x + width / 2,
+        y + height - 20,
+        width - 64,
+      );
+      context.textAlign = 'left';
+    }
   }
 
   private _drawMatchCardBackground(
@@ -1632,7 +1693,8 @@ export class SocialPostGenerator extends LitElement {
       isResults &&
       scoreAvailable &&
       (status === 'finished' || status === 'live');
-    context.fillStyle = showScore ? SOCIAL_COLORS.primary : '#fff';
+    context.fillStyle =
+      showScore || !isResults ? SOCIAL_COLORS.primary : '#fff';
     // avoid nested ternary by computing font size separately
     let fontSize: number;
     if (isDaily) {
@@ -1640,7 +1702,7 @@ export class SocialPostGenerator extends LitElement {
     } else if (isResults) {
       fontSize = 23;
     } else {
-      fontSize = 20;
+      fontSize = 27;
     }
     context.font = `800 ${fontSize}px system-ui, sans-serif`;
 
@@ -1648,9 +1710,14 @@ export class SocialPostGenerator extends LitElement {
       context.font = '800 18px system-ui, sans-serif';
       context.fillStyle = SOCIAL_COLORS.muted;
       context.fillText('VS', centerX, centerY - 15);
-      context.fillStyle = '#fff';
-      context.font = `800 ${Math.min(30, Math.max(22, height * 0.12))}px system-ui, sans-serif`;
-      context.fillText(formatKickoff(match.hora || ''), centerX, centerY + 22);
+      context.fillStyle = SOCIAL_COLORS.primary;
+      context.font = '800 34px system-ui, sans-serif';
+      context.fillText(
+        formatGraphicKickoff(match.hora || ''),
+        centerX,
+        centerY + 23,
+        centerWidth - 20,
+      );
     } else {
       // avoid nested ternary by computing text and y-offset separately
       let mainText: string;
@@ -1659,7 +1726,7 @@ export class SocialPostGenerator extends LitElement {
       } else if (isResults) {
         mainText = '—';
       } else {
-        mainText = formatKickoff(match.hora || '');
+        mainText = formatGraphicKickoff(match.hora || '');
       }
 
       let yOffset: number;
@@ -1673,7 +1740,7 @@ export class SocialPostGenerator extends LitElement {
         yOffset = centerY + 7;
       }
 
-      context.fillText(mainText, centerX, yOffset);
+      context.fillText(mainText, centerX, yOffset, centerWidth - 14);
     }
 
     const detail = this._matchDetail(match, status, isResults);
@@ -1738,9 +1805,15 @@ export class SocialPostGenerator extends LitElement {
       presentation.standingsRange,
     );
     const compact = entries.length > 10;
-    const rowHeight = compact ? 48 : 75;
-    const gap = compact ? 4 : 7;
-    await this._drawHeader(context, 'TABLA GENERAL');
+    const rowHeight = compact ? 51 : 82;
+    const gap = compact ? 3 : 7;
+    await this._drawHeader(
+      context,
+      'TABLA GENERAL',
+      input.jornada == null
+        ? 'INICIO DEL TORNEO'
+        : `CORTE · ${formatSocialRound(input.jornada)}`,
+    );
     const top = 224;
     context.fillStyle = SOCIAL_COLORS.primary;
     this._roundedRect(context, 58, 184, 964, 30, 8);
@@ -1792,9 +1865,9 @@ export class SocialPostGenerator extends LitElement {
           : SOCIAL_COLORS.info;
     context.fillRect(x, y + 9, 5, height - 18);
     const compact = height < 60;
-    const logoSize = compact ? 30 : 48;
-    const numberSize = compact ? 18 : 25;
-    const teamSize = compact ? 18 : 24;
+    const logoSize = compact ? 35 : 48;
+    const numberSize = compact ? 22 : 25;
+    const teamSize = compact ? 22 : 26;
     context.fillStyle = SOCIAL_COLORS.text;
     context.font = `800 ${numberSize}px system-ui, sans-serif`;
     context.fillText(
@@ -1831,7 +1904,7 @@ export class SocialPostGenerator extends LitElement {
     context.fill();
     context.textAlign = 'right';
     context.fillStyle = SOCIAL_COLORS.muted;
-    context.font = `700 ${compact ? 18 : 22}px system-ui, sans-serif`;
+    context.font = `700 ${compact ? 22 : 24}px system-ui, sans-serif`;
     context.fillText(
       String(entry.jj),
       x + width - 205,
@@ -1843,7 +1916,7 @@ export class SocialPostGenerator extends LitElement {
       y + height / 2 + (compact ? 6 : 8),
     );
     context.fillStyle = SOCIAL_COLORS.primary;
-    context.font = `800 ${compact ? 20 : 27}px system-ui, sans-serif`;
+    context.font = `800 ${compact ? 25 : 29}px system-ui, sans-serif`;
     context.fillText(
       String(entry.pts),
       x + width - 27,

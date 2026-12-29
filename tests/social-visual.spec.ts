@@ -132,7 +132,7 @@ for (const template of [
         generator.getByLabel('Texto listo para publicar'),
       ).toHaveValue(/Jornada 1/);
       await expect(generator.locator('#tracking-link')).toHaveValue(
-        /utm_campaign=jornada_1/,
+        /utm_campaign=clausura_2027.*utm_content=j01_tabla/,
       );
     }
     if (template === 'day-results' || template === 'round-results') {
@@ -161,6 +161,93 @@ for (const template of [
     await expect(canvas).toHaveScreenshot(`${template}.png`);
   });
 }
+
+test('etiqueta la campaña por red, jornada, día y partido; separa la bio', async ({
+  page,
+}) => {
+  await mountSocialFixture(page, createFixtures());
+  const generator = page.locator('social-post-generator');
+  const template = generator.locator('#template');
+  const tracking = async () =>
+    new URL(await generator.locator('#tracking-link').inputValue());
+  const bio = new URL(await generator.locator('#bio-link').inputValue());
+
+  expect(bio.searchParams.get('utm_source')).toBe('instagram');
+  expect(bio.searchParams.get('utm_medium')).toBe('social');
+  expect(bio.searchParams.get('utm_campaign')).toBe('clausura_2027');
+  expect(bio.searchParams.get('utm_content')).toBe('bio');
+  expect(bio.searchParams.has('tab')).toBe(false);
+  await expect(
+    generator.getByLabel('Texto listo para publicar'),
+  ).not.toHaveValue(/https?:/);
+
+  const preview = await tracking();
+  expect(preview.searchParams.get('tab')).toBe('Calendario');
+  expect(preview.searchParams.get('filterJornada')).toBe('1');
+  expect(preview.searchParams.get('utm_content')).toBe('j01_previa');
+  await template.selectOption('day-preview');
+  await generator.locator('#date').selectOption('2026-08-08');
+  expect((await tracking()).searchParams.get('utm_content')).toBe(
+    'j01_previa_dia_2026-08-08',
+  );
+  await expect(generator.locator('#alt-text')).toHaveValue(
+    /Clausura 2027.*CDMX.*Estadio HRLV/,
+  );
+
+  await template.selectOption('standings');
+  const table = await tracking();
+  expect(table.searchParams.get('tab')).toBe('Tabla General');
+  expect(table.searchParams.has('filterJornada')).toBe(false);
+  expect(table.searchParams.get('utm_content')).toBe('j01_tabla');
+  await expect(generator.locator('#alt-text')).toHaveValue(
+    /Clausura 2027.*Jornada 1/,
+  );
+
+  await template.selectOption('match-summary');
+  await generator.locator('#match').selectOption('0');
+  await generator.locator('#platform').selectOption('x');
+  const match = await tracking();
+  expect(match.searchParams.get('match')).toBe('0');
+  expect(match.searchParams.has('filterJornada')).toBe(false);
+  expect(match.searchParams.get('utm_content')).toBe(
+    'j01_resultado_partido_p0',
+  );
+  expect(match.searchParams.get('utm_source')).toBe('x');
+  await expect(generator.locator('#x-post')).not.toHaveValue(/https?:/);
+  await expect(generator.locator('#x-reply')).toHaveValue(
+    /match=0.*utm_campaign=clausura_2027/,
+  );
+  await expect(generator.locator('#bio-link')).toHaveCount(0);
+});
+
+test('la tabla inicial no inventa una jornada disputada', async ({ page }) => {
+  const fixtures = createFixtures();
+  fixtures.matches.forEach(match => {
+    match.golLocal = null as unknown as number;
+    match.golVisitante = null as unknown as number;
+    match.events = [];
+    match.status = 'scheduled';
+  });
+  fixtures.table.forEach(entry =>
+    Object.assign(entry, {
+      jj: 0,
+      jg: 0,
+      je: 0,
+      jp: 0,
+      gf: 0,
+      gc: 0,
+      dg: 0,
+      pts: 0,
+    }),
+  );
+  await mountSocialFixture(page, fixtures);
+  const generator = page.locator('social-post-generator');
+  await generator.locator('#template').selectOption('standings');
+  await expect(generator.locator('#alt-text')).toHaveValue(/Inicio del torneo/);
+  await expect(generator.locator('#tracking-link')).toHaveValue(
+    /utm_content=inicio_tabla/,
+  );
+});
 
 test('divide la tabla entre zona de liguilla y fuera de liguilla', async ({
   page,
@@ -246,11 +333,14 @@ test('selecciona la próxima jornada en vez de la numéricamente mayor', async (
   await expect(generator.locator('#jornada')).toHaveValue('1');
 });
 
-test('Redes identifica las rondas de Liguilla en el selector, la imagen y los copies', async ({ page }) => {
+test('Redes identifica las rondas de Liguilla en el selector, la imagen y los copies', async ({
+  page,
+}) => {
   await page.addInitScript(() => {
     const fillText = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (...args) {
-      if (args[2] === 158) document.documentElement.dataset.canvasSubtitle = args[0];
+      if (args[2] === 158)
+        document.documentElement.dataset.canvasSubtitle = args[0];
       return fillText.apply(this, args);
     };
   });
@@ -260,30 +350,53 @@ test('Redes identifica las rondas de Liguilla en el selector, la imagen y los co
     { id: 21, label: 'Semifinales', phrase: 'las semifinales' },
     { id: 22, label: 'Final', phrase: 'la final' },
   ];
-  fixtures.matches.push(...rounds.map(({ id }) => ({
-    ...fixtures.matches[0], idMatch: id, jornada: id,
-  })));
+  fixtures.matches.push(
+    ...rounds.map(({ id }) => ({
+      ...fixtures.matches[0],
+      idMatch: id,
+      jornada: id,
+    })),
+  );
   await mountSocialFixture(page, fixtures);
   const generator = page.locator('social-post-generator');
   const selector = generator.getByLabel('Jornada', { exact: true });
   await expect(selector.locator('option')).toHaveText([
-    'Jornada 1', 'Cuartos de final', 'Semifinales', 'Final',
+    'Jornada 1',
+    'Cuartos de final',
+    'Semifinales',
+    'Final',
   ]);
 
   for (const { id, label, phrase } of rounds) {
     await selector.selectOption(String(id));
     await expect(page.locator('html')).toHaveAttribute(
-      'data-canvas-subtitle', `${label.toUpperCase()} · 1 PARTIDO`,
+      'data-canvas-subtitle',
+      `${label.toUpperCase()} · 1 PARTIDO · HORA CDMX`,
     );
-    await expect(generator.getByLabel('Descripción alternativa')).toHaveValue(new RegExp(label));
-    await expect(generator.getByLabel('Texto listo para publicar')).toHaveValue(new RegExp(`para ${phrase}`));
+    await expect(generator.getByLabel('Descripción alternativa')).toHaveValue(
+      new RegExp(label),
+    );
+    await expect(generator.getByLabel('Texto listo para publicar')).toHaveValue(
+      new RegExp(`para ${phrase}`),
+    );
   }
 
   await generator.getByLabel('Plantilla').selectOption('round-results');
   await generator.getByLabel('Copy para', { exact: true }).selectOption('x');
   await selector.selectOption('21');
-  await expect(generator.locator('#x-post')).toHaveValue(/Resultados · Semifinales/);
-  await expect(generator.locator('#x-reply')).toHaveValue(/las semifinales:[\s\S]*filterJornada=21/);
+  await expect(generator.locator('#x-post')).toHaveValue(
+    /Resultados · Semifinales/,
+  );
+  await expect(generator.locator('#x-reply')).toHaveValue(
+    /las semifinales:[\s\S]*filterJornada=21/,
+  );
+  await generator.getByLabel('Plantilla').selectOption('standings');
+  await expect(generator.locator('#alt-text')).toHaveValue(
+    /Clausura 2027.*Jornada 1/,
+  );
+  await expect(generator.locator('#tracking-link')).toHaveValue(
+    /utm_content=j01_tabla/,
+  );
 });
 
 test('separa el estado pospuesto del horario y pluraliza por día', async ({

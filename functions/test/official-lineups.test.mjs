@@ -127,3 +127,20 @@ test('rechaza respuestas inaccesibles, inesperadas o mayores al límite', async 
     /supera el tamaño/,
   );
 });
+
+test('recupera posición y referencia de titulares y suplentes sin consultar fichas', async () => {
+  const html = report().replaceAll(
+    'Jugadór de prueba</h3>',
+    '<a href="/cancha/jugador/71611/nombre">Jugador</a></h3><span class="posicion">Medio Ofensivo</span><span class="posicion">FM</span>',
+  );
+  let requests = 0;
+  const { lineups } = await readOfficialLineups(match, () => {
+    requests++;
+    return htmlResponse(html);
+  });
+  assert.equal(requests, 1);
+  for (const player of [...lineups.local, ...lineups.visitor]) {
+    assert.equal(player.position, 'Medio');
+    assert.equal(player.playerId, 71611);
+  }
+});

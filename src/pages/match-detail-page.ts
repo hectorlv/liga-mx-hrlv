@@ -2,7 +2,8 @@ import '@material/web/icon/icon.js';
 import '@material/web/iconbutton/icon-button.js';
 import '@material/web/button/filled-button.js';
 import { css, html, LitElement, PropertyValues } from 'lit';
-import { customElement, property, query, state } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
+import { keyed } from 'lit/directives/keyed.js';
 import '../components/cards-card.js';
 import '../components/events-timeline.js';
 import '../components/goals-card.js';
@@ -15,6 +16,7 @@ import {
   Match,
   MatchPublicationStatus,
   MatchEvent,
+  MatchPeriod,
   PhaseMatchEvent,
   Player,
   PlayerTeam,
@@ -35,12 +37,17 @@ import {
   formatMatchMinute,
   getAggregateScoreForSecondLeg,
   getPhaseEvents,
+  hasDecisivePenaltyScore,
   sortMatchEvents,
 } from '../utils/functionUtils.js';
 import { LIGUILLA, REGULAR_SEASON_LAST_JORNADA } from '../utils/constants.js';
 import {
+  getActiveExtraTimePeriod,
+  getLatestMatchPhase,
   getLiveMatchPeriodLabel,
   hasMatchStarted,
+  isRegulationEndBeforeRecordedExtraTime,
+  MATCH_PHASE_LABELS,
   resolveMatchStatus,
 } from '../utils/matchStatus.js';
 import { MdFilledTextField } from '@material/web/textfield/filled-text-field.js';
@@ -50,6 +57,29 @@ type TeamTableComparison = {
   team: TableEntry;
   position: number;
 };
+
+type MatchPhase = PhaseMatchEvent['phase'];
+type PhaseClock = Pick<PhaseMatchEvent, 'minute' | 'period'>;
+type PhaseSaveOptions = {
+  clock?: PhaseClock;
+  input?: MatchPhase;
+  replace?: PhaseMatchEvent;
+};
+
+const PHASE_CLOCKS: Record<MatchPhase, PhaseClock> = {
+  start: { minute: 0, period: '1T' },
+  halftime: { minute: 45, period: '1T' },
+  secondHalf: { minute: 46, period: '2T' },
+  regulationEnd: { minute: 90, period: '2T' },
+  extraTimeFirstHalf: { minute: 91, period: '1TE' },
+  extraTimeHalftime: { minute: 105, period: '1TE' },
+  extraTimeSecondHalf: { minute: 106, period: '2TE' },
+  penalties: { minute: 120, period: '2TE' },
+  fulltime: { minute: 90, period: '2T' },
+};
+
+const EXTRA_TIME_END: PhaseClock = { minute: 120, period: '2TE' };
+const PENALTIES_END: PhaseClock = { minute: 120, period: 'PEN' };
 
 @customElement('match-detail-page')
 export class MatchDetailPage extends LitElement {
@@ -128,6 +158,9 @@ export class MatchDetailPage extends LitElement {
 
       .action-buttons {
         display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        align-items: center;
         gap: 8px;
         background: var(--header-bg);
         border-radius: 24px;
@@ -460,7 +493,6 @@ export class MatchDetailPage extends LitElement {
     'idle';
   @state() private editSaveMessage = '';
   @state() selectedTeam: string | null = null;
-  @query('#halftimeMinuteInput') halftimeMinuteInput!: MdFilledTextField;
 
   // --- VARIABLES PARA EL GESTO DE DESLIZAR ---
   private touchStartX = 0;
@@ -558,20 +590,21 @@ export class MatchDetailPage extends LitElement {
       this.matchesList,
     );
     const isFinalSecondLeg = this._isFinalSecondLeg();
-    const isFinalAggregateTied =
-      isFinalSecondLeg &&
-      aggregateScore !== null &&
-      aggregateScore.local === aggregateScore.visitante;
+    const finalAggregateTied =
+      isFinalSecondLeg && aggregateScore
+        ? aggregateScore.local === aggregateScore.visitante
+        : null;
     const hasPenaltyScore = this._hasPenaltyScore();
     const tableComparison = this._getRegularSeasonTableComparison();
     const isPlayed = hasMatchStarted(this.match);
     const progressLabel = this._getMatchProgressLabel();
-    const aggregateStatusMessage = isFinalAggregateTied
-      ? html`<div class="match-resolution-note">
-          Global empatado: continúa con tiempos extra y, si sigue empatado,
-          penales.
-        </div>`
-      : '';
+    const latestPhase = getLatestMatchPhase(this.match.events);
+    const aggregateStatusMessage =
+      finalAggregateTied && latestPhase?.phase === 'secondHalf'
+        ? html`<div class="match-resolution-note">
+            Si el empate global se mantiene al minuto 90, habrá tiempos extra.
+          </div>`
+        : '';
 
     const tableComparisonTemplate = tableComparison
       ? this._renderTableComparison(
@@ -624,7 +657,9 @@ export class MatchDetailPage extends LitElement {
           </md-icon-button>
 
           <div class="action-buttons">
-            ${this.isAdmin ? this.renderPhaseButton() : null}
+            ${this.isAdmin
+              ? this._renderPhaseControls(latestPhase, finalAggregateTied)
+              : null}
             ${this._renderEditActions()}
           </div>
         </div>
@@ -1035,18 +1070,27 @@ export class MatchDetailPage extends LitElement {
     const status = resolveMatchStatus(this.match);
     if (status === 'finished') return 'Finalizado';
     if (status !== 'live') return null;
-    if (getLiveMatchPeriodLabel(this.match) === 'Descanso') return 'Descanso';
+    const periodLabel = getLiveMatchPeriodLabel(this.match);
+    const extraPeriod = getActiveExtraTimePeriod(this.match);
+    if (periodLabel && !['1T', '2T'].includes(periodLabel) && !extraPeriod)
+      return periodLabel;
 
-    const actions = sortMatchEvents(this.match.events || []);
+    const actions = sortMatchEvents(
+      (this.match.events || []).filter(
+        event =>
+          event.type !== 'phase' && (!extraPeriod || event.period === extraPeriod),
+      ),
+    );
     const latestAction = actions[actions.length - 1];
     if (latestAction) {
       const minute = formatMatchMinute(
         latestAction.minute,
         latestAction.addedTime,
       ).replace(/'/g, '′');
-      return `Último evento: ${minute}`;
+      const actionLabel = `Último evento: ${minute}`;
+      return extraPeriod ? `${periodLabel} · ${actionLabel}` : actionLabel;
     }
-    return 'En juego';
+    return extraPeriod ? periodLabel : 'En juego';
   }
 
   private _renderEditActions() {
@@ -1089,140 +1133,155 @@ export class MatchDetailPage extends LitElement {
     return selectedOption.value || selectedOption.textContent?.trim() || '';
   }
 
-  private renderPhaseButton() {
-    if (!this._canManagePhase()) return null;
-
-    const halftimeEvent = this._getExistingPhaseEvent('halftime');
-    const secondHalfEvent = this._getExistingPhaseEvent('secondHalf');
-    const fulltimeEvent = this._getExistingPhaseEvent('fulltime');
-    const halftimeAddedTimeValue = String(halftimeEvent?.addedTime || '');
-    const fulltimeAddedTimeValue = String(fulltimeEvent?.addedTime || '');
-    const phaseEvents = getPhaseEvents(this.match!.events);
-    const hasNoPhaseEvents = phaseEvents.length === 0;
-    const hasStartedMatch = phaseEvents.some(event => event.phase === 'start');
-    const hasSecondHalf = phaseEvents.some(
-      event => event.phase === 'secondHalf',
-    );
-    const latestPhaseEvent = phaseEvents[phaseEvents.length - 1];
-
-    if (hasNoPhaseEvents) {
-      return this._renderStartMatchButton();
-    }
-
-    if (hasStartedMatch && !halftimeEvent) {
+  private _renderPhaseControls(
+    latest: PhaseMatchEvent | undefined,
+    finalAggregateTied: boolean | null,
+  ) {
+    if (!latest) {
       return html`
-        ${this._renderHalftimeControls(halftimeAddedTimeValue, halftimeEvent)}
-        ${this._renderUndoPhaseButton(latestPhaseEvent)}
+        <md-icon-button
+          id="startMatchButton"
+          @click=${this.startMatch}
+          title="Iniciar partido"
+          aria-label="Iniciar partido"
+        >
+          <md-icon>play_circle</md-icon>
+        </md-icon-button>
       `;
     }
 
-    if (halftimeEvent && !secondHalfEvent) {
-      return html`
-        ${this._renderSecondHalfControls(halftimeAddedTimeValue)}
-        ${this._renderUndoPhaseButton(latestPhaseEvent)}
-      `;
-    }
-
-    if (hasSecondHalf) {
-      return html`
-        ${this._renderFulltimeControls(fulltimeAddedTimeValue, fulltimeEvent)}
-        ${this._renderUndoPhaseButton(latestPhaseEvent)}
-      `;
-    }
-
-    return null;
-  }
-
-  private _canManagePhase(): boolean {
-    return this.isAdmin && Boolean(this.match);
-  }
-
-  private _renderStartMatchButton() {
     return html`
-      <md-icon-button
-        id="startMatchButton"
-        @click=${this.startMatch}
-        title="Iniciar partido"
-        aria-label="Iniciar partido"
-      >
-        <md-icon>play_circle</md-icon>
-      </md-icon-button>
+      ${this._renderPhaseActions(latest, finalAggregateTied)}
+      ${this._renderUndoPhaseButton(latest)}
     `;
   }
 
-  private _renderHalftimeControls(
-    halftimeAddedTimeValue: string,
-    halftimeEvent: PhaseMatchEvent | undefined,
+  private _renderPhaseActions(
+    latest: PhaseMatchEvent,
+    finalAggregateTied: boolean | null,
+  ) {
+    switch (latest.phase) {
+      case 'start':
+        return this._renderBreakControls('halftime', 'Guardar medio tiempo');
+      case 'halftime':
+        return html`
+          ${this._renderBreakControls('halftime', 'Actualizar medio tiempo', latest)}
+          ${this._phaseButton('secondHalf', 'Iniciar segunda mitad', 'resume')}
+        `;
+      case 'secondHalf':
+        return this._renderRegulationEndControls(finalAggregateTied);
+      case 'regulationEnd':
+        return html`
+          ${this._renderAddedTime('regulationEnd', '2T', latest.addedTime)}
+          ${this._phaseButton('regulationEnd', 'Actualizar fin del tiempo reglamentario', 'save', { input: 'regulationEnd' })}
+          ${this._phaseButton('extraTimeFirstHalf', 'Iniciar primer tiempo extra', 'resume')}
+        `;
+      case 'extraTimeFirstHalf':
+        return this._renderBreakControls('extraTimeHalftime', 'Guardar descanso de tiempo extra');
+      case 'extraTimeHalftime':
+        return html`
+          ${this._renderBreakControls('extraTimeHalftime', 'Actualizar descanso de tiempo extra', latest)}
+          ${this._phaseButton('extraTimeSecondHalf', 'Iniciar segundo tiempo extra', 'resume')}
+        `;
+      case 'extraTimeSecondHalf':
+        return this._renderExtraTimeEndControls(finalAggregateTied);
+      case 'penalties':
+        return this.match && hasDecisivePenaltyScore(this.match)
+          ? this._phaseButton('fulltime', 'Finalizar después de penales', 'stop_circle', { clock: PENALTIES_END })
+          : html`<span class="match-resolution-note">Guarda el resultado de la tanda para finalizar.</span>`;
+      case 'fulltime':
+        if (latest.period === 'PEN') return null;
+        if (latest.period === '2T' && this._isFinalSecondLeg()) {
+          return this._renderRegulationEndControls(finalAggregateTied, latest);
+        }
+        return html`
+          ${this._renderAddedTime('fulltime', latest.period, latest.addedTime)}
+          ${this._phaseButton('fulltime', 'Actualizar tiempo completo', 'stop_circle', { input: 'fulltime' })}
+        `;
+    }
+  }
+
+  private _renderRegulationEndControls(
+    aggregateTied: boolean | null,
+    latest?: PhaseMatchEvent,
+  ) {
+    const decisivePenalties = this.match && hasDecisivePenaltyScore(this.match);
+    const recordedExtraTime =
+      this.match &&
+      latest &&
+      isRegulationEndBeforeRecordedExtraTime(this.match, latest);
+    const canExtend =
+      this._isFinalSecondLeg() &&
+      !decisivePenalties &&
+      (recordedExtraTime || aggregateTied !== false);
+
+    return html`
+      ${this._renderAddedTime('fulltime', '2T', latest?.addedTime)}
+      ${!recordedExtraTime && (latest || aggregateTied !== true)
+        ? this._phaseButton('fulltime', latest ? 'Actualizar tiempo completo' : 'Guardar tiempo completo', 'stop_circle', { input: 'fulltime' })
+        : null}
+      ${canExtend
+        ? html`
+            <md-filled-button
+              @click=${() => this._savePhaseEvent('regulationEnd', { input: 'fulltime', replace: latest })}
+            >
+              Pasar a tiempos extra
+            </md-filled-button>
+          `
+        : null}
+    `;
+  }
+
+  private _renderExtraTimeEndControls(aggregateTied: boolean | null) {
+    return html`
+      ${this._renderAddedTime('fulltime', '2TE')}
+      ${aggregateTied !== true
+        ? this._phaseButton('fulltime', 'Finalizar tras tiempos extra', 'stop_circle', { clock: EXTRA_TIME_END, input: 'fulltime' })
+        : null}
+      ${aggregateTied !== false
+        ? html`
+            <md-filled-button @click=${() => this._savePhaseEvent('penalties', { input: 'fulltime' })}>
+              Pasar a penales
+            </md-filled-button>
+          `
+        : null}
+    `;
+  }
+
+  private _renderBreakControls(phase: MatchPhase, label: string, existing?: PhaseMatchEvent) {
+    return html`
+      ${this._renderAddedTime(phase, PHASE_CLOCKS[phase].period, existing?.addedTime)}
+      ${this._phaseButton(phase, label, 'pause_circle', { input: phase })}
+    `;
+  }
+
+  private _renderAddedTime(phase: MatchPhase, period: MatchPeriod, value = 0) {
+    return keyed(`${phase}-${period}`, html`
+      <md-filled-text-field
+        id=${`${phase}MinuteInput`}
+        label="Minutos agregados"
+        type="number"
+        min="0"
+        max="30"
+        .value=${String(value || '')}
+      ></md-filled-text-field>
+    `);
+  }
+
+  private _phaseButton(
+    phase: MatchPhase,
+    label: string,
+    icon: string,
+    options: PhaseSaveOptions = {},
   ) {
     return html`
-      <md-filled-text-field
-        id="halftimeMinuteInput"
-        label="Minutos agregados"
-        type="number"
-        min="0"
-        max="30"
-        .value=${halftimeAddedTimeValue}
-      ></md-filled-text-field>
       <md-icon-button
-        id="halftimeButton"
-        @click=${() => this._savePhaseEvent('halftime')}
-        title=${halftimeEvent ? 'Actualizar medio tiempo' : 'Guardar medio tiempo'}
-        aria-label=${halftimeEvent ? 'Actualizar medio tiempo' : 'Guardar medio tiempo'}
+        id=${`${phase}Button`}
+        @click=${() => this._savePhaseEvent(phase, options)}
+        title=${label}
+        aria-label=${label}
       >
-        <md-icon>pause_circle</md-icon>
-      </md-icon-button>
-    `;
-  }
-
-  private _renderSecondHalfControls(halftimeAddedTimeValue: string) {
-    return html`
-      <md-filled-text-field
-        id="halftimeMinuteInput"
-        label="Minutos agregados"
-        type="number"
-        min="0"
-        max="30"
-        .value=${halftimeAddedTimeValue}
-      ></md-filled-text-field>
-      <md-icon-button
-        id="halftimeButton"
-        @click=${() => this._savePhaseEvent('halftime')}
-        title="Actualizar medio tiempo"
-        aria-label="Actualizar medio tiempo"
-      >
-        <md-icon>pause_circle</md-icon>
-      </md-icon-button>
-      <md-icon-button
-        id="secondHalfButton"
-        @click=${() => this._savePhaseEvent('secondHalf')}
-        title="Iniciar segunda mitad"
-        aria-label="Iniciar segunda mitad"
-      >
-        <md-icon>resume</md-icon>
-      </md-icon-button>
-    `;
-  }
-
-  private _renderFulltimeControls(
-    fulltimeAddedTimeValue: string,
-    fulltimeEvent: PhaseMatchEvent | undefined,
-  ) {
-    return html`
-      <md-filled-text-field
-        id="fulltimeMinuteInput"
-        label="Minutos agregados"
-        type="number"
-        min="0"
-        max="30"
-        .value=${fulltimeAddedTimeValue}
-      ></md-filled-text-field>
-      <md-icon-button
-        id="fulltimeButton"
-        @click=${() => this._savePhaseEvent('fulltime')}
-        title=${fulltimeEvent ? 'Actualizar tiempo completo' : 'Guardar tiempo completo'}
-        aria-label=${fulltimeEvent ? 'Actualizar tiempo completo' : 'Guardar tiempo completo'}
-      >
-        <md-icon>stop_circle</md-icon>
+        <md-icon>${icon}</md-icon>
       </md-icon-button>
     `;
   }
@@ -1249,42 +1308,38 @@ export class MatchDetailPage extends LitElement {
     const updates: FirebaseUpdates = {};
     updates[`/matches/${this.match.idMatch}/golLocal`] = 0;
     updates[`/matches/${this.match.idMatch}/golVisitante`] = 0;
-    const startMinute = this._phaseMinuteValue('start');
-    if (startMinute !== null) {
-      updates[`/matches/${this.match.idMatch}/events`] =
-        this._phaseEventsWithUpdate('start', startMinute, 0);
-    }
+    updates[`/matches/${this.match.idMatch}/events`] =
+      this._phaseEventsWithUpdate('start', PHASE_CLOCKS.start, 0);
     this.dispatchEvent(dispatchEventMatchUpdated(updates));
   }
 
-  private _savePhaseEvent(phase: PhaseMatchEvent['phase']) {
-    if (!this.isAdmin) return;
-    if (!this.match) return;
-    const minute = this._phaseMinuteValue(phase);
-    if (minute === null) return;
-    let addedTime = 0;
-    if (phase === 'halftime') {
-      const addedTimeInput = this.renderRoot.querySelector(
-        '#halftimeMinuteInput',
-      ) as MdFilledTextField;
-      addedTime = Number(addedTimeInput.value) || 0;
-    } else if (phase === 'fulltime') {
-      const addedTimeInput = this.renderRoot.querySelector(
-        '#fulltimeMinuteInput',
-      ) as MdFilledTextField;
-      addedTime = Number(addedTimeInput.value) || 0;
+  private _savePhaseEvent(phase: MatchPhase, options: PhaseSaveOptions) {
+    if (!this.isAdmin || !this.match) return;
+    const existing = options.replace || this._getExistingPhaseEvent(phase);
+    const clock = options.clock || existing || PHASE_CLOCKS[phase];
+    const input = options.input
+      ? this.renderRoot.querySelector<MdFilledTextField>(`#${options.input}MinuteInput`)
+      : null;
+    const addedTime = Number(input?.value || 0);
+    if (!Number.isSafeInteger(addedTime) || addedTime < 0 || addedTime > 30) {
+      input?.reportValidity();
+      return;
     }
-    const updates: FirebaseUpdates = {};
-    updates[`/matches/${this.match.idMatch}/events`] =
-      this._phaseEventsWithUpdate(phase, minute, addedTime);
+    const updates: FirebaseUpdates = {
+      [`/matches/${this.match.idMatch}/events`]: this._phaseEventsWithUpdate(
+        phase,
+        clock,
+        addedTime,
+        existing,
+      ),
+    };
     this.dispatchEvent(dispatchEventMatchUpdated(updates));
   }
 
   private _undoLastPhaseEvent() {
     if (!this.isAdmin) return;
     if (!this.match) return;
-    const phaseEvents = getPhaseEvents(this.match.events || []);
-    const latestPhaseEvent = phaseEvents[phaseEvents.length - 1];
+    const latestPhaseEvent = getLatestMatchPhase(this.match.events);
     if (!latestPhaseEvent) return;
     if (!this._canUndoPhaseEvent(latestPhaseEvent)) return;
     const phaseLabel = this._phaseLabel(latestPhaseEvent.phase);
@@ -1305,28 +1360,18 @@ export class MatchDetailPage extends LitElement {
   }
 
   private _phaseEventsWithUpdate(
-    phase: PhaseMatchEvent['phase'],
-    minute: number,
+    phase: MatchPhase,
+    { minute, period }: PhaseClock,
     addedTime: number,
+    existing?: PhaseMatchEvent,
   ): MatchEvent[] {
-    const existing = this._getExistingPhaseEvent(phase);
     const nextPhaseEvent: PhaseMatchEvent = buildPhaseEvent({
       id: existing?.id || crypto.randomUUID(),
       phase,
       minute,
+      period,
       addedTime,
-      sequence: existing
-        ? calculateSequenceForEditedEvent(
-            this.match?.events || [],
-            existing.id,
-            minute,
-            addedTime,
-          )
-        : calculateSequenceForNewEvent(
-            this.match?.events || [],
-            minute,
-            addedTime,
-          ),
+      sequence: this._getPhaseSequence(phase, minute, addedTime, existing),
     });
 
     if (!existing) {
@@ -1338,25 +1383,29 @@ export class MatchDetailPage extends LitElement {
     );
   }
 
-  private _getExistingPhaseEvent(
-    phase: PhaseMatchEvent['phase'],
-  ): PhaseMatchEvent | undefined {
+  private _getPhaseSequence(
+    phase: MatchPhase,
+    minute: number,
+    addedTime: number,
+    existing?: PhaseMatchEvent,
+  ): number {
+    if (phase === 'extraTimeFirstHalf' || phase === 'extraTimeSecondHalf')
+      return 0;
+    const events = this.match?.events || [];
+    return existing
+      ? calculateSequenceForEditedEvent(events, existing.id, minute, addedTime)
+      : calculateSequenceForNewEvent(events, minute, addedTime);
+  }
+
+  private _getExistingPhaseEvent(phase: MatchPhase): PhaseMatchEvent | undefined {
     return getPhaseEvents(this.match?.events || []).find(
       event => event.phase === phase,
     );
   }
 
-  private _phaseLabel(phase: PhaseMatchEvent['phase']): string {
-    switch (phase) {
-      case 'start':
-        return 'inicio del partido';
-      case 'halftime':
-        return 'medio tiempo';
-      case 'secondHalf':
-        return 'inicio de la segunda mitad';
-      case 'fulltime':
-        return 'fin del partido';
-    }
+  private _phaseLabel(phase: MatchPhase): string {
+    if (phase === 'secondHalf') return 'inicio de la segunda mitad';
+    return MATCH_PHASE_LABELS[phase].toLowerCase();
   }
 
   private _canUndoPhaseEvent(phaseEvent: PhaseMatchEvent): boolean {
@@ -1377,22 +1426,4 @@ export class MatchDetailPage extends LitElement {
     );
   }
 
-  private _phaseMinuteValue(phase: PhaseMatchEvent['phase']): number {
-    const existing = getPhaseEvents(this.match?.events || []).find(
-      event => event.phase === phase,
-    );
-    if (existing) return existing.minute;
-    switch (phase) {
-      case 'start':
-        return 0;
-      case 'halftime':
-        return 45;
-      case 'secondHalf':
-        return 46;
-      case 'fulltime':
-        return 90;
-      default:
-        return 0;
-    }
-  }
 }

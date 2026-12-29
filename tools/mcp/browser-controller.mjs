@@ -21,7 +21,7 @@ const PUBLIC_TABS = [
   'Liguilla',
   'Estadísticas',
 ];
-const ADMIN_TABS = ['Consistencia', 'Redes'];
+const ADMIN_TABS = ['Consistencia', 'Plantillas', 'Redes'];
 export const TABS = [...PUBLIC_TABS, ...ADMIN_TABS];
 
 const VIEWPORTS = {

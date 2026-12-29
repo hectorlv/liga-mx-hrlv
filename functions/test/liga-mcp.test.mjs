@@ -194,7 +194,7 @@ test('racha ordena últimos cinco y señala finalizados sin fecha o sin marcador
 });
 
 test('calendario combina filtros inclusivos CDMX y ordena IDs y fechas desconocidas sin leer plantillas', async t => {
-  const games = { 9: match({ fecha: '2026/10/31', hora: '23:30' }), 7: match({ fecha: '2026/10/31', hora: '23:30' }),
+  const games = { 9: match({ fecha: '2026/10/31', hora: '23:30' }), 7: match({ fecha: '2026/10/31', hora: '23:30', ligaMxMatchId: 159778 }),
     8: match({ fecha: '2026/11/01', hora: '00:30' }), 1: match({ fecha: '', hora: '' }),
     2: match({ jornada: 16 }), 3: match({ local: 'Toluca', visitante: 'Monterrey' }) };
   const reads = [];
@@ -203,6 +203,8 @@ test('calendario combina filtros inclusivos CDMX y ordena IDs y fechas desconoci
     equipo: 'AMERICA', jornadaDesde: 15, jornadaHasta: 15, fechaDesde: '2026-10-31', fechaHasta: '2026-10-31', estado: 'scheduled',
   } })).structuredContent;
   assert.deepEqual(filtered.partidos.map(item => item.idMatch), [7, 9]);
+  assert.deepEqual(filtered.torneo, { id: 'liga-mx-hrlv-clausura-2027', nombre: 'Clausura 2027' });
+  assert.deepEqual(filtered.partidos.map(item => item.ligaMxMatchId), [159778, null]);
   assert.equal(filtered.partidos[0].inicio, '2026-11-01T05:30:00.000Z');
   assert.equal(filtered.filtros.equipo, 'América');
   assert.equal(filtered.advertencias.length, 1);

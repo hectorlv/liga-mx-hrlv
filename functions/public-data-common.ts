@@ -41,6 +41,11 @@ export function publicMatch(match: Match) {
   const date = validDate(match);
   return {
     idMatch: match.idMatch,
+    ligaMxMatchId:
+      typeof match.ligaMxMatchId === 'number' &&
+      Number.isSafeInteger(match.ligaMxMatchId) && match.ligaMxMatchId > 0
+        ? match.ligaMxMatchId
+        : null,
     local: match.local,
     visitante: match.visitante,
     estadio: match.estadio || null,

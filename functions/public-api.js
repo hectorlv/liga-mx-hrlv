@@ -1,4 +1,4 @@
-import { parsePublicRoute, PublicDataError, renderDocument, renderPublicHtml } from './generated/public-data.js';
+import { parsePublicRoute, parseCalendarSlug, createCalendarFeed, PublicDataError, renderDocument, renderPublicHtml } from './generated/public-data.js';
 import { createPublicDataLoader } from './public-data-service.js';
 export { createFirebaseReader } from './public-data-service.js';
 
@@ -14,6 +14,15 @@ export function createPublicDataHandler(readPath, { now = () => new Date(), logE
       if (!['GET', 'HEAD'].includes(request.method)) {
         response.set('Allow', 'GET, HEAD');
         throw new PublicDataError(405, 'method_not_allowed', 'Solo se permiten consultas GET y HEAD.');
+      }
+      const calendarSlug = parseCalendarSlug(request.path);
+      if (calendarSlug) {
+        const [matches, teams] = await Promise.all([readPath('matches'), readPath('teams')]);
+        const content = createCalendarFeed(calendarSlug, matches, teams, now());
+        response.type('text/calendar; charset=utf-8');
+        response.set('Cache-Control', 'public, max-age=300, s-maxage=300');
+        if (request.method === 'HEAD') return response.status(200).end();
+        return response.status(200).send(content);
       }
       const route = parsePublicRoute(request.path);
       const data = await loadData(route);

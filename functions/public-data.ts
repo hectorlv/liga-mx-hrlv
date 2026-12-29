@@ -6,6 +6,8 @@ import { PublicDataError, publicMetadata, publicMatch, validDate } from './publi
 import { publicTable } from './table-data.js';
 export { PublicDataError } from './public-data-common.js';
 
+export { EDITORIAL_TOURNAMENT } from '../src/utils/tournamentRules.js';
+
 export type PublicRoute = { format: 'json' | 'html'; jornada?: number };
 
 export function parsePublicRoute(path: string): PublicRoute {
@@ -72,3 +74,5 @@ export function renderPublicHtml(data: ReturnType<typeof createPublicData>): str
   const rows = data.posiciones.map(entry => `<tr>${[entry.posicion, entry.equipo, entry.jj, entry.jg, entry.je, entry.jp, entry.gf, entry.gc, entry.dg, entry.pts, entry.clasificado ? 'Sí' : 'No', entry.playin ? 'Sí' : 'No', entry.eliminado ? 'Sí' : 'No'].map(value => `<td>${escapeHtml(value)}</td>`).join('')}</tr>`).join('');
   return renderDocument('Tabla general', `${metadata}<p>${escapeHtml(data.criterio)}</p><p>Incluye marcadores no definitivos: ${data.provisional ? 'Sí' : 'No'}.</p><p>${escapeHtml(data.avisoTabla)}</p><table><caption>Tabla general de la fase regular</caption><thead><tr>${['Pos', 'Equipo', 'JJ', 'JG', 'JE', 'JP', 'GF', 'GC', 'DG', 'Pts', 'Clasificado', 'Play-in', 'Eliminado'].map(label => `<th scope="col">${label}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table><p><a href="/api/tabla.json">Estos datos en JSON</a></p>`);
 }
+
+export { createCalendarFeed, parseCalendarSlug } from './calendar-feed.js';

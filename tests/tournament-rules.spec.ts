@@ -1,6 +1,7 @@
 import { expect, test } from 'playwright/test';
 import {
   EDITORIAL_TOURNAMENT,
+  getPublicViewAnalyticsParams,
   JORNADA_LIGUILLA,
   POSTSEASON_FORMAT,
   REGULAR_SEASON_LAST_JORNADA,
@@ -33,6 +34,8 @@ const finishedMatch = (overrides: Partial<Match>): Match => ({
 });
 
 test('congela el reglamento editorial vigente sin Play-in', () => {
+  expect(EDITORIAL_TOURNAMENT.id).toBe('liga-mx-hrlv-clausura-2027');
+  expect(EDITORIAL_TOURNAMENT.label).toBe('Clausura 2027');
   expect(EDITORIAL_TOURNAMENT.regularSeason.jornadas).toBe(17);
   expect(REGULAR_SEASON_LAST_JORNADA).toBe(17);
   expect(POSTSEASON_FORMAT.directQualificationSpots).toBe(8);
@@ -119,4 +122,17 @@ test('reordena ganadores por siembra antes de semifinales y final', () => {
   const assignments = calculatePlayoffAssignments(table, cancelledQuarter);
   expect(assignments.has(LIGUILLA.semi1.ida.id)).toBe(false);
   expect(assignments.has(LIGUILLA.final.ida.id)).toBe(false);
+});
+
+test('la medición de fichas y tabla distingue el torneo sin inventar IDs oficiales', () => {
+  const tournament_id = 'liga-mx-hrlv-clausura-2027';
+  expect(getPublicViewAnalyticsParams()).toEqual({ tournament_id });
+  expect(getPublicViewAnalyticsParams({ idMatch: 0, jornada: 1, ligaMxMatchId: 159778 })).toEqual({
+    tournament_id, match_id: '0', jornada: '1', liga_mx_match_id: '159778'
+  });
+  for (const id of [undefined, 0, -1, NaN, 1.5, '159778' as unknown as number]) {
+    expect(getPublicViewAnalyticsParams({ idMatch: 167, jornada: 22, ligaMxMatchId: id })).toEqual({
+      tournament_id, match_id: '167', jornada: '22'
+    });
+  }
 });

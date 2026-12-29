@@ -7,6 +7,8 @@ import { MdFilledTextField } from '@material/web/textfield/filled-text-field.js'
 import { css, html, LitElement } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { FirebaseUpdates, Match, Player, TeamSide } from '../types';
+import { fetchOfficialPlayerProfile } from '../services/firebaseService';
+import type { OfficialLineupPlayer } from '../utils/officialLineups';
 import { dispatchEventMatchUpdated } from '../utils/functionUtils';
 import {
   getPlayerImageErrorMessage,
@@ -126,13 +128,18 @@ export class PlayerRegistrationDialog extends LitElement {
   private readonly newPlayerImageFile!: HTMLInputElement;
 
   private importedRegistration = false;
+  private session = 0;
+  private photoEdited = false;
+  private readonly edited = new Set<string>();
+  @state() private profileId?: number;
+  @state() private loadingProfile = false;
+  @state() private profileWarning = '';
   @state() private pastedImageBlob: Blob | null = null;
   @state() private pastedImagePreviewUrl = '';
   @state() private isUploadingImage = false;
   @state() private isReadingClipboardImage = false;
   @state() private imageError = '';
-  @state() private saveState: 'idle' | 'saving' | 'error' | 'conflict' =
-    'idle';
+  @state() private saveState: 'idle' | 'saving' | 'error' | 'conflict' = 'idle';
   @state() private saveMessage = '';
 
   private get _isSaving() {
@@ -141,6 +148,7 @@ export class PlayerRegistrationDialog extends LitElement {
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    this.session++;
     this._revokePreviewUrl();
   }
 
@@ -155,6 +163,34 @@ export class PlayerRegistrationDialog extends LitElement {
       >
         <div slot="headline">Agregar jugador ${sideLabel}</div>
         <div slot="content" class="dialog-form">
+          ${
+            this.loadingProfile || this.profileWarning
+              ? html`<div class="full-width" role="status">
+                  ${
+                    this.loadingProfile
+                      ? 'Consultando ficha y fotografía de Liga MX…'
+                      : this.profileWarning
+                  }
+                  ${
+                    this.profileId && !this.loadingProfile
+                      ? html`<div class="image-actions">
+                          <md-outlined-button
+                            ?disabled=${this._isSaving}
+                            @click=${this._loadProfile}
+                            >Reintentar</md-outlined-button
+                          >
+                          <a
+                            href="https://ligamx.net/cancha/jugador/${this.profileId}"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            >Abrir ficha</a
+                          >
+                        </div>`
+                      : null
+                  }
+                </div>`
+              : null
+          }
           <md-filled-text-field
             id="newPlayerName"
             label="Nombre corto"
@@ -186,15 +222,18 @@ export class PlayerRegistrationDialog extends LitElement {
           </md-filled-select>
           <md-filled-text-field
             id="newPlayerFullName"
+            @input=${() => this.edited.add('FullName')}
             label="Nombre Completo"
             class="full-width"
           ></md-filled-text-field>
           <md-filled-text-field
             id="newPlayerNationality"
+            @input=${() => this.edited.add('Nationality')}
             label="Nacionalidad"
           ></md-filled-text-field>
           <md-filled-text-field
             id="newPlayerBirthDate"
+            @input=${() => this.edited.add('BirthDate')}
             label="Nacimiento"
             type="date"
           ></md-filled-text-field>
@@ -242,7 +281,12 @@ export class PlayerRegistrationDialog extends LitElement {
               ${
                 this.pastedImagePreviewUrl
                   ? html`
-                      <md-outlined-button @click=${this._clearPastedImage}>
+                      <md-outlined-button
+                        @click=${() => {
+                          this.photoEdited = true;
+                          this._clearPastedImage();
+                        }}
+                      >
                         Quitar imagen
                       </md-outlined-button>
                     `
@@ -257,9 +301,7 @@ export class PlayerRegistrationDialog extends LitElement {
               </md-outlined-button>
               <md-outlined-button
                 @click=${this._readImageFromClipboard}
-                ?disabled=${
-                  this.isReadingClipboardImage || this._isSaving
-                }
+                ?disabled=${this.isReadingClipboardImage || this._isSaving}
               >
                 <md-icon slot="icon">content_paste_go</md-icon>
                 ${
@@ -274,21 +316,25 @@ export class PlayerRegistrationDialog extends LitElement {
         <div slot="actions">
           ${
             this.saveMessage
-              ? html`<p role="status" aria-live="polite" class=${
-                  this.saveState === 'error' || this.saveState === 'conflict'
-                    ? 'image-error'
-                    : 'image-help'
-                }>${this.saveMessage}</p>`
+              ? html`<p
+                  role="status"
+                  aria-live="polite"
+                  class=${
+                    this.saveState === 'error' || this.saveState === 'conflict'
+                      ? 'image-error'
+                      : 'image-help'
+                  }
+                >
+                  ${this.saveMessage}
+                </p>`
               : null
           }
-          <md-outlined-button
-            @click=${this._cancel}
-            ?disabled=${this._isSaving}
+          <md-outlined-button @click=${this._cancel} ?disabled=${this._isSaving}
             >Cancelar</md-outlined-button
           >
           <md-filled-button
             @click=${this._save}
-            ?disabled=${this._isSaving}
+            ?disabled=${this._isSaving || this.loadingProfile}
             >${this.saveState === 'saving' ? 'Guardando…' : 'Guardar'}</md-filled-button
           >
         </div>
@@ -297,13 +343,20 @@ export class PlayerRegistrationDialog extends LitElement {
   }
 
   /** Opens a fresh registration form once the host has supplied its team. */
-  open(prefill?: { name: string; number: number }) {
+  open(prefill?: OfficialLineupPlayer) {
     this._resetForm();
     this.importedRegistration = Boolean(prefill);
+    const session = this.session;
     this.updateComplete.then(() => {
+      if (session !== this.session) return;
       if (prefill) {
         this.newPlayerNameField.value = prefill.name;
-        this.newPlayerFullNameField.value = prefill.name;
+        this.newPlayerPositionField.value = prefill.position ?? '';
+        this.profileId = prefill.playerId;
+        if (this.profileId) void this._loadProfile();
+        else
+          this.profileWarning =
+            'Sin enlace a la ficha. Completa los datos manualmente.';
         this.newPlayerNumberField.value = String(prefill.number);
         this.newPlayerNumberField.readOnly = true;
       }
@@ -315,7 +368,71 @@ export class PlayerRegistrationDialog extends LitElement {
     this._cancel();
   }
 
+  private async _loadProfile() {
+    if (!this.profileId || this.loadingProfile || this._isSaving) return;
+    const session = this.session;
+    this.loadingProfile = true;
+    this.profileWarning = '';
+    try {
+      const data = await fetchOfficialPlayerProfile(this.profileId);
+      if (session !== this.session) return;
+      const missing: string[] = [];
+      for (const [key, field, value, label] of [
+        [
+          'FullName',
+          this.newPlayerFullNameField,
+          data.fullName,
+          'nombre completo',
+        ],
+        [
+          'Nationality',
+          this.newPlayerNationalityField,
+          data.nationality,
+          'nacionalidad',
+        ],
+        [
+          'BirthDate',
+          this.newPlayerBirthDateField,
+          data.birthDate,
+          'fecha de nacimiento',
+        ],
+      ] as const) {
+        if (this.edited.has(key) || field.value) continue;
+        if (value) field.value = value;
+        else missing.push(label);
+      }
+      if (!this.photoEdited && !this.pastedImageBlob && data.photo) {
+        const bytes = Uint8Array.from(atob(data.photo.base64), c =>
+          c.charCodeAt(0),
+        );
+        await this._setPastedImage(
+          new Blob([bytes], { type: data.photo.mime }),
+          true,
+        );
+      }
+      if (session !== this.session) return;
+      if (!this.photoEdited && !this.pastedImageBlob)
+        missing.push('fotografía');
+      if (missing.length) {
+        this.profileWarning = `No se pudo obtener: ${missing.join(', ')}. Puedes continuar manualmente.`;
+      }
+    } catch {
+      if (session === this.session) {
+        this.profileWarning =
+          'No se pudo consultar Liga MX. Puedes continuar manualmente.';
+      }
+    } finally {
+      if (session === this.session) this.loadingProfile = false;
+    }
+  }
+
   private _resetForm() {
+    this.session++;
+    this.edited.clear();
+    this.photoEdited = false;
+    this.profileId = undefined;
+    this.loadingProfile = false;
+    this.profileWarning = '';
     if (this.newPlayerNameField) this.newPlayerNameField.value = '';
     if (this.newPlayerPositionField) this.newPlayerPositionField.value = '';
     if (this.newPlayerNumberField) {
@@ -341,6 +458,7 @@ export class PlayerRegistrationDialog extends LitElement {
   }
 
   private _onDialogClosed() {
+    this._resetForm();
     this.dispatchEvent(
       new CustomEvent('player-registration-dialog-closed', {
         bubbles: true,
@@ -363,6 +481,7 @@ export class PlayerRegistrationDialog extends LitElement {
   }
 
   private async _save() {
+    if (this.loadingProfile || this._isSaving) return;
     if (!this.isAdmin || !this.match || !this.side) return;
     const side = this.side;
     const teamKey = this._teamKey();
@@ -403,11 +522,7 @@ export class PlayerRegistrationDialog extends LitElement {
       this.isUploadingImage = true;
       this.imageError = '';
       try {
-        imgSrc = await uploadPlayerImage(
-          this.pastedImageBlob,
-          teamKey,
-          number,
-        );
+        imgSrc = await uploadPlayerImage(this.pastedImageBlob, teamKey, number);
       } catch (error) {
         console.error('Error uploading player image:', error);
         this.imageError = getPlayerImageErrorMessage(error);
@@ -418,7 +533,11 @@ export class PlayerRegistrationDialog extends LitElement {
       }
     }
     this.isUploadingImage = false;
-    if (importing && (!this.isAdmin || !this.dialog.open || teamKey !== this._teamKey())) return;
+    if (
+      importing &&
+      (!this.isAdmin || !this.dialog.open || teamKey !== this._teamKey())
+    )
+      return;
 
     const player: Player = {
       id: crypto.randomUUID(),
@@ -487,17 +606,20 @@ export class PlayerRegistrationDialog extends LitElement {
   }
 
   private async _readImageFromClipboard() {
+    const session = this.session;
     this.isReadingClipboardImage = true;
     this.imageError = '';
     try {
-      await this._setPastedImage(await readImageFromClipboard());
+      const image = await readImageFromClipboard();
+      if (session === this.session) await this._setPastedImage(image);
     } catch (error) {
+      if (session !== this.session) return;
       this.imageError =
         error instanceof Error
           ? error.message
           : 'No fue posible leer la imagen del portapapeles.';
     } finally {
-      this.isReadingClipboardImage = false;
+      if (session === this.session) this.isReadingClipboardImage = false;
     }
   }
 
@@ -508,13 +630,17 @@ export class PlayerRegistrationDialog extends LitElement {
     if (file) await this._setPastedImage(file);
   }
 
-  private async _setPastedImage(blob: Blob) {
+  private async _setPastedImage(blob: Blob, fromProfile = false) {
+    const session = this.session;
+    if (!fromProfile) this.photoEdited = true;
     try {
       await validatePlayerImageForPreview(blob);
     } catch (error) {
-      this.imageError = getPlayerImageErrorMessage(error);
+      if (session === this.session && !fromProfile)
+        this.imageError = getPlayerImageErrorMessage(error);
       return;
     }
+    if (session !== this.session || (fromProfile && this.photoEdited)) return;
     this._revokePreviewUrl();
     this.pastedImageBlob = blob;
     this.pastedImagePreviewUrl = URL.createObjectURL(blob);

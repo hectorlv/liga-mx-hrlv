@@ -14,6 +14,10 @@ import {
   TeamSideOptional,
 } from '../types';
 import { formatMatchMinute, sortMatchEvents } from '../utils/functionUtils';
+import {
+  isRegulationEndBeforeRecordedExtraTime,
+  MATCH_PHASE_LABELS,
+} from '../utils/matchStatus.js';
 
 @customElement('events-timeline')
 export class EventsTimeline extends LitElement {
@@ -453,17 +457,20 @@ export class EventsTimeline extends LitElement {
   }
 
   private _renderPhaseItem(item: PhaseMatchEvent) {
+    const minute =
+      item.period === 'PEN' ? '' : formatMatchMinute(item.minute, item.addedTime);
+    const phase =
+      this.match && isRegulationEndBeforeRecordedExtraTime(this.match, item)
+        ? 'regulationEnd'
+        : item.phase;
     return html`
       <div class="event-item phase-item">
-        <div class="minute-bubble mobile-only">
-          ${formatMatchMinute(item.minute, item.addedTime)}
-        </div>
+        ${minute ? html`<div class="minute-bubble mobile-only">${minute}</div>` : ''}
         <div class="event-content">
           <md-icon style="vertical-align: middle; margin-right: 4px;"
             >schedule</md-icon
           >
-          ${formatMatchMinute(item.minute, item.addedTime)} -
-          ${this._phaseLabel(item.phase)}
+          ${minute ? `${minute} - ` : ''}${MATCH_PHASE_LABELS[phase]}
         </div>
       </div>
     `;
@@ -509,21 +516,6 @@ export class EventsTimeline extends LitElement {
       aria-label="Marcador tras el gol: ${score.replace('–', ' a ')}"
       >${score}</span
     >`;
-  }
-
-  private _phaseLabel(phase: 'start' | 'halftime' | 'secondHalf' | 'fulltime') {
-    switch (phase) {
-      case 'start':
-        return 'Inicio del partido';
-      case 'halftime':
-        return 'Medio tiempo';
-      case 'secondHalf':
-        return 'Inicio del segundo tiempo';
-      case 'fulltime':
-        return 'Fin del partido';
-      default:
-        return '';
-    }
   }
 
   private _playerName(team: TeamSideOptional, number: number) {

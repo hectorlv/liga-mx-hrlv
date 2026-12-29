@@ -35,6 +35,7 @@ import '../pages/table-page.js';
 import '../pages/stats-page.js';
 import '../pages/social-page.js';
 import '../pages/consistency-page.js';
+import '../components/roster-import.js';
 import '../pages/match-detail-page.js';
 import '../pages/team-page.js';
 import styles from '../styles/liga-mx-hrlv-styles.js';
@@ -64,6 +65,7 @@ import {
 import { calculateTable } from '../utils/tableCalculator.js';
 import { APP_BUILD_DATE, APP_VERSION_LABEL } from '../utils/version.js';
 import { registerServiceWorker } from '../utils/serviceWorker.js';
+import { getPublicViewAnalyticsParams } from '../utils/tournamentRules.js';
 import type { AdminUpdateEventDetail } from '../utils/functionUtils.js';
 import '../utils/material.js';
 
@@ -83,6 +85,7 @@ const NAVIGATION_TABS: readonly NavigationTab[] = [
 
 const ADMIN_NAVIGATION_TABS: readonly NavigationTab[] = [
   { label: 'Consistencia', icon: 'fact_check' },
+  { label: 'Plantillas', icon: 'groups' },
   { label: 'Redes', icon: 'campaign' },
 ];
 
@@ -196,6 +199,22 @@ export class LigaMxHrlv extends LitElement {
         font-weight: 700;
       }
 
+      @media (min-width: 761px) {
+        .main-navigation:has(a[href="?tab=Plantillas"]) > a {
+          padding-inline: 7px;
+        }
+      }
+      @media (min-width: 761px) and (max-width: 920px) {
+        .header-content:has(a[href="?tab=Plantillas"]) .admin-status,
+        .header-content:has(a[href="?tab=Plantillas"]) .admin-action-label {
+          display: none;
+        }
+      }
+      @media (min-width: 761px) and (max-width: 1080px) {
+        .main-navigation:has(a[href="?tab=Plantillas"]) > a md-icon {
+          display: none;
+        }
+      }
       @media (max-width: 760px) {
         .header-content {
           grid-template-columns: 1fr;
@@ -238,9 +257,7 @@ export class LigaMxHrlv extends LitElement {
           --md-outlined-button-leading-space: 8px;
           --md-outlined-button-trailing-space: 8px;
         }
-      }
 
-      @media (max-width: 600px) {
         .header-content.has-scroll-top {
           padding-right: 96px;
         }
@@ -349,7 +366,7 @@ export class LigaMxHrlv extends LitElement {
       }
 
       /* ANIMACIÓN SUAVE PARA EL CAMBIO DE TABS */
-      main > * {
+      main > :not([hidden]) {
         transform: none;
         opacity: 1;
         animation: tabFadeIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -529,6 +546,8 @@ export class LigaMxHrlv extends LitElement {
 
   private readonly app: FirebaseApp;
   private analytics?: Analytics;
+  private analyticsAuthReady = false;
+  private trackedPublicView: string | null = null;
 
   @property({ attribute: false }) auth: Auth;
 
@@ -664,7 +683,16 @@ export class LigaMxHrlv extends LitElement {
       </header>
 
       ${this.publicDataStale ? html`<p class="data-warning" role="status">${this.publicDataStale} Se muestra el último dato disponible.</p>` : ''}
-      <main id="main-content" tabindex="-1">${this._getTab()}</main>
+      <main id="main-content" tabindex="-1">
+        ${this.isAdmin ? html`
+          <roster-import
+            ?hidden=${this.selectedTab !== 'Plantillas' || this.routedMatchId !== null || this.routedTeamName !== null || !!this.publicDataError}
+            .players=${this.players}
+            .revisions=${this.adminRevisions}
+          ></roster-import>
+        ` : null}
+        ${this._getTab()}
+      </main>
 
       <md-icon-button
         id="scrollTopButton"
@@ -772,6 +800,7 @@ export class LigaMxHrlv extends LitElement {
       if (Object.keys(updates).length) void this._savePlayoffUpdates(updates);
     }
     this._syncDocumentTitle();
+    this._trackPublicView();
   }
 
   private _getTab() {
@@ -907,7 +936,7 @@ export class LigaMxHrlv extends LitElement {
           : html``;
       case 'Consistencia':
         return this.isAdmin
-          ? html`<consistency-page .matchesList=${this.matchesList} .players=${this.players}></consistency-page>`
+          ? html`<consistency-page .matchesList=${this.matchesList} .players=${this.players} .teams=${this.teams}></consistency-page>`
           : html``;
       default:
         return html``;
@@ -917,12 +946,15 @@ export class LigaMxHrlv extends LitElement {
   override connectedCallback() {
     super.connectedCallback();
     this._syncRouteFromUrl();
+    this.addEventListener('click', this._navigateDuringImport);
     window.addEventListener('popstate', this._boundRouteChange);
     window.addEventListener('scroll', this._boundScroll, { passive: true });
     this._boundScroll();
     this._subscribePublicData();
     this._unsubscribeAuth = onAuthStateChanged(this.auth, async user => {
+      this.analyticsAuthReady = true;
       this.user = user;
+      this.requestUpdate();
       this.isAdmin = false;
       this._syncRouteFromUrl();
 
@@ -1010,6 +1042,9 @@ export class LigaMxHrlv extends LitElement {
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    this.analyticsAuthReady = false;
+    this.trackedPublicView = null;
+    this.removeEventListener('click', this._navigateDuringImport);
     window.removeEventListener('popstate', this._boundRouteChange);
     window.removeEventListener('scroll', this._boundScroll);
     this._unsubscribeAuth?.();
@@ -1079,6 +1114,23 @@ export class LigaMxHrlv extends LitElement {
     this._syncRouteFromUrl();
   }
 
+  // Mantener la consulta al seguir enlaces internos, incluso dentro del Shadow DOM.
+  private readonly _navigateDuringImport = (event: MouseEvent) => {
+    if (!this.isAdmin || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+        !this.renderRoot.querySelector('roster-import[active]')) return;
+    const link = event.composedPath().find(node => node instanceof HTMLAnchorElement);
+    if (!(link instanceof HTMLAnchorElement) || link.target || link.hasAttribute('download')) return;
+    const url = new URL(link.href);
+    if (url.origin !== location.origin || url.pathname !== location.pathname ||
+        !['tab', 'match', 'team'].some(key => url.searchParams.has(key))) return;
+    event.preventDefault();
+    history.pushState({}, '', url);
+    this._syncRouteFromUrl();
+    window.scrollTo(0, 0);
+    this.renderRoot.querySelector<HTMLElement>('#main-content')?.focus();
+  };
+
   private _syncRouteFromUrl() {
     const params = new URLSearchParams(window.location.search);
     const matchParam = params.get('match');
@@ -1102,6 +1154,7 @@ export class LigaMxHrlv extends LitElement {
           config: { send_page_view: false },
         });
         this._trackPageView();
+        this.requestUpdate();
       })
       .catch(() => undefined);
   }
@@ -1114,6 +1167,41 @@ export class LigaMxHrlv extends LitElement {
       page_path: `${window.location.pathname}${window.location.search}`,
       page_title: document.title,
     });
+  }
+
+  // Count visible destinations, not data refreshes or arbitrary URL changes.
+  private _trackPublicView() {
+    const matchId = this.routedMatchId;
+    const viewingTable =
+      matchId === null && this.routedTeamName === null && this.selectedTab === 'Tabla General';
+    const view = matchId !== null ? `match:${matchId}` : viewingTable ? 'table' : null;
+
+    if (view !== this.trackedPublicView) this.trackedPublicView = null;
+    if (
+      !view ||
+      view === this.trackedPublicView ||
+      !this.analytics ||
+      !this.analyticsAuthReady ||
+      this.user ||
+      window.location.origin !== 'https://ligamx.hectorrlove.com'
+    ) return;
+
+    const pageLocation = window.location.origin + window.location.pathname;
+    if (matchId !== null) {
+      const match = this.matchesList.find(item => String(item.idMatch) === matchId);
+      if (!match || !this.renderRoot.querySelector('match-detail-page')) return;
+      logEvent(this.analytics, 'match_detail_view', {
+        ...getPublicViewAnalyticsParams(match),
+        page_location: pageLocation,
+      });
+    } else {
+      if (!this.table.length || !this.renderRoot.querySelector('table-page')) return;
+      logEvent(this.analytics, 'standings_view', {
+        ...getPublicViewAnalyticsParams(),
+        page_location: pageLocation,
+      });
+    }
+    this.trackedPublicView = view;
   }
 
   private _tabHref(tab: string): string {
@@ -1225,6 +1313,7 @@ export class LigaMxHrlv extends LitElement {
       case 'Liguilla':
       case 'Estadísticas':
       case 'Redes':
+      case 'Plantillas':
       case 'Consistencia':
         return this.selectedTab;
       default:
