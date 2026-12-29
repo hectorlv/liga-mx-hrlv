@@ -1,4 +1,5 @@
 import { Match, PlayerTeam, TableEntry } from '../types/index.js';
+import { EDITORIAL_TOURNAMENT } from '../utils/tournamentRules.js';
 import { comparePlayersByPositionAndNumber } from '../utils/playerOrder.js';
 import { formatMatchMinute, getGoalEvents } from '../utils/functionUtils.js';
 import {
@@ -184,6 +185,11 @@ export function formatKickoff(time: string): string {
   return `${displayHour}:${String(minutes).padStart(2, '0')} ${period}`;
 }
 
+/** Horario editorial de 24 horas en la zona del calendario (CDMX). */
+export function formatGraphicKickoff(time: string): string {
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : 'POR DEFINIR';
+}
+
 export function formatMatchCount(count: number): string {
   return `${count} ${count === 1 ? 'PARTIDO' : 'PARTIDOS'}`;
 }
@@ -364,7 +370,7 @@ export function buildAltText(input: SocialImageInput): string {
     const title = socialLineupErrors(match).length
       ? 'Alineaciones pendientes'
       : 'Alineaciones confirmadas';
-    return `${title}. ${match.local} contra ${match.visitante}. ${formatSocialRound(match.jornada)}, ${formatSocialDate(match.fecha)}, ${formatKickoff(match.hora)}, ${match.estadio || 'estadio pendiente'}. ${lineups.join(' ')}`;
+    return `${title}. ${match.local} contra ${match.visitante}. ${formatSocialRound(match.jornada)}, ${formatSocialDate(match.fecha)}, ${formatKickoff(match.hora)} (CDMX), ${match.estadio || 'estadio pendiente'}. ${lineups.join(' ')}`;
   }
   if (input.template === 'standings') {
     const rows = selectStandingsRange(
@@ -376,7 +382,7 @@ export function buildAltText(input: SocialImageInput): string {
           `${position}. ${entry.equipo}, ${entry.pts} puntos`,
       )
       .join('. ');
-    return `Tabla general de Liga MX HRLV. ${rows}`;
+    return `Tabla general de Liga MX HRLV · ${EDITORIAL_TOURNAMENT.label}. ${input.jornada == null ? 'Inicio del torneo' : formatSocialRound(input.jornada)}. ${rows}`;
   }
   const matches = selectTemplateMatches(input)
     .map(match => {
@@ -385,11 +391,16 @@ export function buildAltText(input: SocialImageInput): string {
         Number.isFinite(match.golLocal) && Number.isFinite(match.golVisitante)
           ? `, ${match.golLocal} a ${match.golVisitante}`
           : '';
-      return `${match.local} contra ${match.visitante}${score}, ${statusLabel(status)}`;
+      const preview =
+        input.template === 'round-preview' || input.template === 'day-preview';
+      const schedule = preview
+        ? `, ${formatSocialDate(match.fecha)}, ${formatGraphicKickoff(match.hora)} (CDMX)${input.template === 'day-preview' ? `, ${match.estadio?.trim() || 'estadio pendiente'}` : ''}`
+        : '';
+      return `${match.local} contra ${match.visitante}${score}, ${statusLabel(status)}${schedule}`;
     })
     .join('. ');
   const phase = input.jornada && PLAYOFF_ROUNDS[input.jornada];
-  return `${templateLabel(input.template)} de Liga MX HRLV${phase ? ` · ${phase.label}` : ''}. ${matches}`;
+  return `${templateLabel(input.template)} de Liga MX HRLV · ${EDITORIAL_TOURNAMENT.label}${phase ? ` · ${phase.label}` : ''}. ${matches}`;
 }
 
 export function templateLabel(template: TemplateId): string {
@@ -699,25 +710,68 @@ export function resolveMatchScorers(
   return scorers;
 }
 
+const SOCIAL_CAMPAIGN = EDITORIAL_TOURNAMENT.label
+  .toLocaleLowerCase(SOCIAL_CONFIG.locale)
+  .replace(/\s+/g, '_');
+
+const TRACKING_CONTENT: Record<TemplateId, string> = {
+  'round-preview': 'previa',
+  'day-preview': 'previa_dia',
+  'day-results': 'resultados_dia',
+  standings: 'tabla',
+  'round-results': 'cierre',
+  'match-preview': 'alineaciones',
+  'match-summary': 'resultado_partido',
+};
+
+function tagSocialUrl(
+  url: URL,
+  platform: SocialPlatform,
+  content: string,
+): string {
+  url.searchParams.set('utm_source', platform);
+  url.searchParams.set('utm_medium', 'social');
+  url.searchParams.set('utm_campaign', SOCIAL_CAMPAIGN);
+  url.searchParams.set('utm_content', content);
+  return url.toString();
+}
+
+/** La bio es un enlace permanente: no se atribuye a una pieza concreta. */
+export function buildSocialBioUrl(): string {
+  return tagSocialUrl(new URL(SOCIAL_CONFIG.siteUrl), 'instagram', 'bio');
+}
+
+/** Las piezas de Instagram usan este enlace sólo en Stories clicables. */
 export function buildTrackingUrl(
   input: SocialImageInput,
   platform: SocialPlatform,
 ): string {
   const url = new URL(SOCIAL_CONFIG.siteUrl);
-  url.searchParams.set(
-    'tab',
-    input.template === 'standings' ? 'Tabla General' : 'Calendario',
-  );
-  if (input.jornada)
-    url.searchParams.set('filterJornada', String(input.jornada));
-  url.searchParams.set('utm_source', platform);
-  url.searchParams.set('utm_medium', 'social');
-  url.searchParams.set(
-    'utm_campaign',
-    input.jornada ? `jornada_${input.jornada}` : 'liga_mx',
-  );
-  url.searchParams.set('utm_content', input.template);
-  return url.toString();
+  const match =
+    input.template === 'match-preview' || input.template === 'match-summary'
+      ? selectTemplateMatches(input)[0]
+      : undefined;
+  if (match) {
+    url.searchParams.set('match', String(match.idMatch));
+  } else {
+    url.searchParams.set(
+      'tab',
+      input.template === 'standings' ? 'Tabla General' : 'Calendario',
+    );
+    if (input.template !== 'standings' && input.jornada != null)
+      url.searchParams.set('filterJornada', String(input.jornada));
+  }
+  const content = [
+    input.jornada == null
+      ? 'inicio'
+      : `j${String(input.jornada).padStart(2, '0')}`,
+    TRACKING_CONTENT[input.template],
+    input.dateKey,
+    match ? `p${match.idMatch}` : undefined,
+  ]
+    .filter(Boolean)
+    .join('_');
+  return tagSocialUrl(url, platform, content);
 }
 
 export function buildRenderResult(input: SocialImageInput): SocialRenderResult {

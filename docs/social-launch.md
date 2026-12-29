@@ -6,7 +6,7 @@ Crear cuentas dedicadas en X e Instagram con el mismo nombre de usuario si está
 
 > Calendario, resultados, tabla, liguilla y estadísticas de la Liga MX. Sitio no oficial, con fines informativos.
 
-Enlazar el sitio en la bio: `https://ligamx.hectorrlove.com/`
+Enlazar el sitio en la bio de Instagram: `https://ligamx.hectorrlove.com/?utm_source=instagram&utm_medium=social&utm_campaign=clausura_2027&utm_content=bio`.
 
 La imagen de vista previa para enlaces se publica desde `social-preview.png`; no usar escudos ni marcas de clubes como identidad de las cuentas.
 
@@ -21,9 +21,11 @@ Usar siempre la pantalla más útil para cada publicación y añadir estos pará
 
 Ejemplo:
 
-`https://ligamx.hectorrlove.com/?tab=Calendario&utm_source=x&utm_medium=social&utm_campaign=clausura_2027`
+`https://ligamx.hectorrlove.com/?tab=Calendario&utm_source=x&utm_medium=social&utm_campaign=clausura_2027&utm_content=j01_previa`
 
-Firebase Analytics registra automáticamente las visitas y conserva los parámetros UTM para atribuirlas a cada red.
+El generador toma la campaña del torneo editorial y etiqueta el contenido por jornada, tipo y, cuando corresponda, día o ID interno del partido. Para los resultados individuales y las alineaciones usa `?match=ID`; para la tabla, `?tab=Tabla+General`.
+
+En X, el enlace va en la respuesta. En Instagram, el caption dirige a la bio; el enlace específico de la pieza se reserva para Stories con enlace clicable. El enlace de la bio no identifica una publicación individual. Tras el despliegue, comprobar la atribución de campaña en GA4 por separado de los eventos de detalle de partido y tabla.
 
 ## Ritmo por jornada
 
