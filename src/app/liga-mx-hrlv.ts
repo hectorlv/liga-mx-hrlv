@@ -747,7 +747,7 @@ export class LigaMxHrlv extends LitElement {
           </a>
         </nav>
         <p class="footer-disclaimer">
-          © 2026 Héctor López · Sitio no oficial, con fines informativos.
+          © ${new Date().getFullYear()} Héctor López · Sitio no oficial, con fines informativos.
         </p>
       </footer>
 
